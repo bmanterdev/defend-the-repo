@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Defend the Repo — GitHub Security Tower Defense</title>
+  <meta name="description" content="A browser tower-defense game where GitHub security features defend the main branch.">
+  <link rel="preload" href="assets/fonts/ChakraPetch-SemiBold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/fonts/JetBrainsMono.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%2305070d'/%3E%3Cpath d='M12 3 5 6v5c0 4 3 7.5 7 8 4-.5 7-4 7-8V6l-7-3Z' fill='none' stroke='%235ef1ff' stroke-width='1.8'/%3E%3Cpath d='m9 11.5 2 2 4-4' fill='none' stroke='%235ef1ff' stroke-width='1.8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6c0 5 3.8 9.4 9 10 5.2-.6 9-5 9-10V6l-9-4Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+        <div><b>Defend the Repo</b><small data-i18n="tagline"></small></div>
+      </div>
+      <div class="stats">
+        <div class="stat credits"><label data-i18n="credits"></label><span>◆ <b id="credits">0</b></span></div>
+        <div class="stat"><label data-i18n="wave"></label><b id="wave">0/10</b></div>
+        <div class="stat hp"><label data-i18n="mainHp"></label><b id="hp">20/20</b>
+          <div class="bar"><div id="hp-fill" data-level="ok"></div></div></div>
+      </div>
+      <div class="toggles">
+        <span id="pause-flag" class="flag" hidden data-i18n="pause"></span>
+        <button id="speed" class="tog" title="F">1×</button>
+        <button id="mute" class="tog" title="M" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="x" d="m16 9 6 6m0-6-6 6"/></svg>
+        </button>
+        <button id="lang" class="tog" title="L" data-i18n="lang"></button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div class="board-wrap">
+        <canvas id="board" aria-label="Game board"></canvas>
+        <div id="banner"></div>
+        <div id="overlay"></div>
+        <div class="scan" aria-hidden="true"></div>
+      </div>
+      <aside class="side">
+        <section>
+          <h2 data-i18n="arsenal"></h2>
+          <div id="tower-list"></div>
+        </section>
+        <section id="inspect" hidden></section>
+        <section class="incoming-wrap">
+          <h2 id="incoming-title"></h2>
+          <div id="incoming"></div>
+        </section>
+        <button id="start-wave" class="btn start" title="Space"><span></span><kbd>Space</kbd></button>
+      </aside>
+    </main>
+
+    <footer><span id="hint"></span></footer>
+  </div>
+  <div id="tooltip" role="tooltip"></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
