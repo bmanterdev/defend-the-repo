@@ -137,4 +137,6 @@ The smoke test does the following and fails if the page logs any console or netw
 - toggles JA/EN, mute and speed
 - fast-forwards to the end screen and restarts
 
-See [DESIGN-SUMMARY.md](DESIGN-SUMMARY.md) for the rebuild spec.
+See [DESIGN-SUMMARY.md](DESIGN-SUMMARY.md) for the rebuild spec and
+[docs/DEMO-NOTES.md](docs/DEMO-NOTES.md) for demo context, known risks and the improvement
+backlog.
