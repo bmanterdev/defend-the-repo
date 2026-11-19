@@ -116,7 +116,10 @@ export function createHud(game, ui, actions, progress) {
       $('hint').textContent = t('hint');
       $('hint').style.color = '';
     }
-    if (performance.now() > bannerUntil) $('banner').textContent = '';
+    if (performance.now() > bannerUntil && $('banner').textContent) {
+      $('banner').textContent = '';
+      $('banner').classList.remove('show');
+    }
   }
 
   function showMenu(mode = false) {
@@ -170,7 +173,10 @@ export function createHud(game, ui, actions, progress) {
         sandboxOptions.intensity = Number(dialog.querySelector('#intensity').value);
         sandboxOptions.allArsenal = dialog.querySelector('#all-arsenal').checked;
       }
-      actions.launch(target.dataset.mission, { sandbox: ui.menuMode, ...sandboxOptions });
+      const options = ui.menuMode
+        ? { sandbox: true, ...sandboxOptions }
+        : { sandbox: false, seed: 42, intensity: 1, allArsenal: false };
+      actions.launch(target.dataset.mission, options);
       closeDialog();
     }
     if (target.dataset.action === 'restart') { actions.restart(); closeDialog(); }
@@ -205,7 +211,14 @@ export function createHud(game, ui, actions, progress) {
     sync, showMenu, showResult, closeDialog,
     refresh() { last = holdsKey = inspectKey = ''; buildCards(); },
     toast(message) { $('hint').textContent = message; $('hint').style.color = '#ffbd55'; toastUntil = performance.now() + 3500; },
-    banner(message) { $('banner').textContent = message; $('banner').className = 'show'; bannerUntil = performance.now() + 2400; },
+    banner(message) {
+      const el = $('banner');
+      el.classList.remove('show');
+      void el.offsetWidth;
+      el.textContent = message;
+      el.classList.add('show');
+      bannerUntil = performance.now() + 2400;
+    },
     boardStatus(message) { $('board-status').textContent = message; },
   };
 }

@@ -79,10 +79,18 @@ function finishRepair(game, unit) {
   unit.checks = {};
   unit.reviewed = false;
   unit.approved = false;
+  unit.reviewUntil = null;
   unit.attestation = null;
   unit.digest = null;
-  const gate = coveringTower(game, 'rulesets', 'merge');
-  unit.reviewUntil = game.time + 1.5 / ((gate?.level ?? 0) + 1);
+  if (unit.node === 'merge') {
+    unit.routeId = 'developer';
+    unit.route = ROUTES.developer;
+    unit.edgeIndex = unit.route.indexOf('pr');
+    unit.node = 'pr';
+    unit.dist = 0;
+    unit.x = NODES.pr.x + 0.5;
+    unit.y = NODES.pr.y + 0.5;
+  }
   record(game, 'patchApplied', unit);
 }
 
@@ -110,10 +118,17 @@ function mergeCheckpoint(game, unit) {
 }
 
 function checkpoint(game, unit) {
-  const node = unit.node;
+  let node = unit.node;
   finishRepair(game, unit);
   if (unit.repair) return hold(game, unit, 'repairing');
+  node = unit.node;
   if (['branch', 'pr', 'main'].includes(node)) detect(game, unit, node);
+  if (node === 'pr' && unit.threat === 'flaw' && !unit.resolved && !unit.manualOnly &&
+      unit.checks.code?.revision === unit.revision && !unit.checks.code.passed &&
+      coveringTower(game, 'autofix', 'pr')) {
+    beginRepair(game, unit, true);
+    return hold(game, unit, 'sourceFlaw');
+  }
   if (node === 'push' && unit.threat === 'secret' && !unit.resolved) {
     const gate = coveringTower(game, 'pushProtection', 'push');
     if (gate) {

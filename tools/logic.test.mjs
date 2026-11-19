@@ -105,6 +105,37 @@ test('manual-only findings do not receive magic patches', () => {
   assert.equal(unit.revision, 2);
 });
 
+test('PR-stage Autofix repairs eligible findings before merge', () => {
+  const g = game();
+  g.credits = 2000;
+  for (const [type, col, row] of [['codeql', 8, 1], ['autofix', 8, 3], ['dependencyReview', 12, 3], ['rulesets', 14, 2]]) {
+    assert.ok(placeTower(g, type, col, row), type);
+  }
+  const unit = spawnTraffic(g, { threat: 'flaw' });
+  until(g, () => unit.state === 'delivered');
+  assert.equal(unit.revision, 2);
+  assert.equal(unit.checks.code.revision, 2);
+  assert.equal(unit.checks.code.passed, true);
+  assert.ok(g.history.some((entry) => entry.type === 'patchSuggested'));
+});
+
+test('repairs at MERGE return to PR so PR-only scanners refresh evidence', () => {
+  const g = game();
+  g.credits = 2000;
+  for (const [type, col, row] of [['codeql', 8, 1], ['dependencyReview', 8, 3], ['rulesets', 14, 2]]) {
+    assert.ok(placeTower(g, type, col, row), type);
+  }
+  const unit = spawnTraffic(g, { route: 'dependency', threat: 'dependency' });
+  until(g, () => unit.hold?.reason === 'vulnerableDependency');
+  assert.equal(unit.node, 'merge');
+  assert.ok(reworkUnit(g, unit));
+  until(g, () => unit.state === 'delivered');
+  assert.equal(unit.revision, 2);
+  assert.equal(unit.checks.code.revision, 2);
+  assert.equal(unit.checks.dependencies.revision, 2);
+  assert.equal(unit.checks.dependencies.passed, true);
+});
+
 test('direct pushes are denied; dependency review needs a reviewed safe-version change', () => {
   const g = game(); install(g, 'rulesets', 'codeql', 'dependencyReview');
   const direct = spawnTraffic(g, { route: 'direct', threat: 'direct', releaseValue: false });

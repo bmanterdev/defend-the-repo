@@ -113,6 +113,24 @@ function interact(col, row, repeat = false) {
   hud.boardStatus(ui.selected ? `${t('selected')}: ${loc(ui.selected.def.name)}` : node ? loc(node.name) : `${col + 1}, ${row + 1}`);
 }
 
+function keepCellVisible(col, row) {
+  const wrapper = canvas.parentElement;
+  const board = canvas.getBoundingClientRect();
+  const bounds = wrapper.getBoundingClientRect();
+  const left = board.left + board.width * col / GRID.cols;
+  const right = board.left + board.width * (col + 1) / GRID.cols;
+  const top = board.top + board.height * row / GRID.rows;
+  const bottom = board.top + board.height * (row + 1) / GRID.rows;
+  const visibleLeft = bounds.left + wrapper.clientLeft;
+  const visibleTop = bounds.top + wrapper.clientTop;
+  const visibleRight = visibleLeft + wrapper.clientWidth;
+  const visibleBottom = visibleTop + wrapper.clientHeight;
+  if (left < visibleLeft) wrapper.scrollLeft -= visibleLeft - left;
+  else if (right > visibleRight) wrapper.scrollLeft += right - visibleRight;
+  if (top < visibleTop) wrapper.scrollTop -= visibleTop - top;
+  else if (bottom > visibleBottom) wrapper.scrollTop += bottom - visibleBottom;
+}
+
 canvas.addEventListener('pointermove', (ev) => { const tile = renderer.tileFromEvent(ev); ui.hover = inBounds(tile.col, tile.row) ? tile : null; });
 canvas.addEventListener('pointerleave', () => { if (document.activeElement !== canvas) ui.hover = null; });
 canvas.addEventListener('click', (ev) => { audio.unlock(); const { col, row } = renderer.tileFromEvent(ev); interact(col, row, ev.shiftKey); });
@@ -125,6 +143,7 @@ canvas.addEventListener('keydown', (ev) => {
   if (delta) ui.hover = { col: Math.max(0, Math.min(GRID.cols - 1, pos.col + delta[0])), row: Math.max(0, Math.min(GRID.rows - 1, pos.row + delta[1])) };
   else { ui.hover = pos; interact(pos.col, pos.row, ev.shiftKey); }
   const p = ui.hover;
+  keepCellVisible(p.col, p.row);
   const node = Object.values(game.map.nodes).find((n) => n.x === p.col && n.y === p.row);
   const zone = ZONES.find((z) => p.col >= z.x && p.col < z.x + z.w && p.row >= z.y && p.row < z.y + z.h);
   hud.boardStatus(`${p.col + 1}, ${p.row + 1} · ${loc(node?.name || zone?.name)}${ui.placing ? ` · ${t(placementReason(game, ui.placing, p.col, p.row) || 'feedback')}` : ''}`);
