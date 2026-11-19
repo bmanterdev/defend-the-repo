@@ -1,7 +1,7 @@
 // Procedural sound effects + a light adaptive soundtrack via Web Audio. No audio files.
-export function createAudio() {
+export function createAudio({ muted: initiallyMuted = true } = {}) {
   let ac = null, master = null, sfxBus = null, musicBus = null;
-  let muted = (typeof localStorage !== 'undefined' && localStorage.getItem('dtr-muted')) === '1';
+  let muted = initiallyMuted;
   const last = {};
   let musicTimer = null, step = 0, nextAt = 0, intensity = 0;
 
@@ -105,7 +105,6 @@ export function createAudio() {
     isMuted: () => muted,
     toggleMute() {
       muted = !muted;
-      try { localStorage.setItem('dtr-muted', muted ? '1' : '0'); } catch { /* ignore */ }
       if (ac) master.gain.setTargetAtTime(muted ? 0 : 0.5, ac.currentTime, 0.05);
       return muted;
     },

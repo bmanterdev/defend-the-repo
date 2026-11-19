@@ -1,155 +1,103 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// Defend the Repo — ALL tuning data lives here.
-// Adding a tower = add one entry to TOWERS (reuse an existing `kind`).
-// Adding an enemy = add one entry to ENEMIES and reference it in WAVES.
-// Units: distances/ranges in tiles, speeds in tiles/second, times in seconds.
-// ─────────────────────────────────────────────────────────────────────────────
+// Shared, local-only game data. Distances are tiles; simulation time is seconds.
+const text = (en, ja) => ({ en, ja });
+export const GRID = { cols: 24, rows: 14, tile: 48 };
+export const ECONOMY = { baseHp: 20, sellRefund: 0.7, delivery: 28, remediation: 5 };
 
-export const GRID = { cols: 20, rows: 12, tile: 48 };
-
-// Waypoints in tile coordinates (col, row). First point is off-screen (the Internet gate),
-// last point is the `main` vault.
-export const PATH = [
-  [-1, 2], [3, 2], [3, 9], [8, 9], [8, 2], [13, 2], [13, 9], [17, 9], [17, 5], [18, 5],
-];
-
-export const ECONOMY = {
-  startCredits: 300,
-  baseHp: 20,
-  sellRefund: 0.7,       // fraction of total spent returned when selling
-  minDamageRatio: 0.2,   // armor can never reduce a hit below 20% of its damage
-};
-
-// kind → behaviour implemented in towers.js:
-//   hitscan    instant hit on the lead enemy in range
-//   projectile homing shot; `shred` permanently strips armor
-//   beam       piercing line that damages every enemy it crosses
-//   aura       slows enemies in range, periodic `stun` pulse (blocks)
-//   support    heals the base while a wave is running
 export const TOWERS = {
-  secretScanning: {
-    name: { en: 'Secret Scanning', ja: 'シークレットスキャン' },
-    feature: {
-      en: 'Detects leaked credentials in your code and blocks them at push time with push protection.',
-      ja: 'コード内の漏洩した認証情報を検出し、プッシュ保護で push 時点でブロックします。',
-    },
-    role: { en: 'Instant hit. ×3 damage vs Leaked Secrets.', ja: '即着弾。漏洩シークレットに3倍ダメージ。' },
-    kind: 'hitscan', icon: 'key', color: '#3dffa2', hotkey: '1', cost: 55,
-    levels: [
-      { range: 2.5, rate: 1.6, damage: 9, bonusVs: { leak: 3 } },
-      { upgradeCost: 75, range: 2.9, rate: 2.2, damage: 17, bonusVs: { leak: 3 } },
-    ],
+  pushProtection: {
+    name: text('Push Protection', 'プッシュ保護'), icon: '⬡', color: '#3dffa2',
+    cost: 55, socket: 'push', hotkey: '1',
+    role: text('Intercept secret smugglers before they enter the repo.', 'リポジトリに入る前にシークレットを阻止。'),
+    feature: text('Blocks pushes containing recognised secrets. Remove the credential and retry; not every secret is detectable.', '認識したシークレットを含む push をブロック。認証情報を除去して再試行します。すべてを検出できるわけではありません。'),
   },
-  dependabot: {
-    name: { en: 'Dependabot', ja: 'Dependabot' },
-    feature: {
-      en: 'Finds vulnerable dependencies and automatically opens pull requests to update them.',
-      ja: '脆弱な依存関係を検出し、更新用のプルリクエストを自動で作成します。',
-    },
-    role: { en: 'Slow homing shot. Strips armor permanently.', ja: '低速の追尾弾。装甲を恒久的に剥がす。' },
-    kind: 'projectile', icon: 'bot', color: '#4aa8ff', hotkey: '2', cost: 85,
-    levels: [
-      { range: 2.7, rate: 0.75, damage: 26, shred: 3, projectileSpeed: 7 },
-      { upgradeCost: 95, range: 3.0, rate: 0.95, damage: 48, shred: 5, projectileSpeed: 8 },
-    ],
+  secretScanning: {
+    name: text('Secret Scanning', 'シークレットスキャン'), icon: 'S', color: '#58e6b2',
+    cost: 50, zones: ['repo'], hotkey: '2', range: 4,
+    role: text('Reveal exposed keys. Rotate them to stop the raiders.', '漏洩したキーを発見。ローテーションで悪用を阻止。'),
+    feature: text('Finds exposed credentials in repository history. Detection or deleting code does not revoke a key; credential response is a separate action.', '履歴内の漏洩した認証情報を検出。コード削除だけでは無効になりません。別途ローテーションや失効が必要です。'),
   },
   codeql: {
-    name: { en: 'CodeQL', ja: 'CodeQL' },
-    feature: {
-      en: 'Semantic analysis engine that queries code like data to find vulnerabilities across the codebase.',
-      ja: 'コードをデータとしてクエリし、コードベース全体の脆弱性を見つけるセマンティック解析エンジン。',
-    },
-    role: { en: 'Long range. Piercing beam hits every enemy in line.', ja: '長射程。貫通ビームで直線上の敵すべてに命中。' },
-    kind: 'beam', icon: 'beam', color: '#ff4fd8', hotkey: '3', cost: 130,
-    levels: [
-      { range: 4.3, rate: 0.45, damage: 48, beamWidth: 0.4 },
-      { upgradeCost: 140, range: 5.0, rate: 0.6, damage: 85, beamWidth: 0.5 },
-    ],
-  },
-  branchProtection: {
-    name: { en: 'Branch Protection', ja: 'ブランチ保護' },
-    feature: {
-      en: 'Rulesets require reviews and passing checks before anything can merge into main.',
-      ja: 'ルールセットでレビューやチェック通過を必須にし、main への無秩序なマージを防ぎます。',
-    },
-    role: { en: 'Slows enemies in range; review pulse blocks them briefly.', ja: '範囲内の敵を減速。レビューパルスで一時停止。' },
-    kind: 'aura', icon: 'shield', color: '#ffb22e', hotkey: '4', cost: 70,
-    levels: [
-      { range: 1.6, slow: 0.4, pulseEvery: 4, stun: 0.7 },
-      { upgradeCost: 80, range: 1.9, slow: 0.55, pulseEvery: 3, stun: 1.0 },
-    ],
+    name: text('CodeQL', 'CodeQL'), icon: 'Q', color: '#ff5adc',
+    cost: 70, zones: ['repo'], hotkey: '3', range: 4,
+    role: text('Mark source flaws for the merge gate and repair drones.', 'ソースの欠陥を検出しゲートと修復ドローンへ。'),
+    feature: text('Analyses supported source code and reports findings. A required check or ruleset enforces the result; this is not runtime protection.', '対応言語のコードを解析。必須チェックやルールセットが結果を適用します。実行時の防御ではありません。'),
   },
   autofix: {
-    name: { en: 'Copilot Autofix', ja: 'Copilot Autofix' },
-    feature: {
-      en: 'AI-generated fixes for code scanning alerts, suggested right in the pull request.',
-      ja: 'コードスキャンのアラートに対して AI が修正案を生成し、プルリクエスト上で提案します。',
-    },
-    role: { en: 'Repairs +1 base HP periodically during waves.', ja: 'ウェーブ中、定期的に拠点HPを+1回復。' },
-    kind: 'support', icon: 'visor', color: '#5ef1ff', hotkey: '5', cost: 120,
-    levels: [
-      { heal: 1, healEvery: 13 },
-      { upgradeCost: 110, heal: 1, healEvery: 7 },
-    ],
+    name: text('Copilot Autofix', 'Copilot Autofix'), icon: '+', color: '#5ef1ff',
+    cost: 65, zones: ['repo'], hotkey: '4', range: 4,
+    role: text('Patch marked flaws, then send them through review again.', '検出済みの欠陥に修正案。適用後は再レビュー。'),
+    feature: text('Suggests patches for eligible CodeQL findings. Review and tests still matter; some findings need manual rework. Never heals production directly.', '対象の CodeQL 検出に修正案を提示。レビューとテストが必要で、手動修正もあります。本番を直接回復しません。'),
+  },
+  rulesets: {
+    name: text('Rulesets', 'ルールセット'), icon: 'R', color: '#ffbd55',
+    cost: 65, socket: 'merge', hotkey: '5',
+    role: text('Hold missing or failing checks. Deny direct-to-main raids.', '未完了・失敗したチェックを保留。直接 push を阻止。'),
+    feature: text('Requires pull requests, review and configured checks before merging. It enforces evidence; it does not discover flaws itself.', 'PR、レビュー、設定したチェックをマージ前に要求。検出そのものは他のツールが担当します。'),
+  },
+  dependencyReview: {
+    name: text('Dependency Review', '依存関係レビュー'), icon: 'D', color: '#a797ff',
+    cost: 55, zones: ['repo'], hotkey: '6', range: 4,
+    role: text('Flag incoming known-vulnerable packages for the merge gate.', '新たな既知の脆弱な依存関係をゲートへ通知。'),
+    feature: text('Reviews dependency changes against known advisories. Its action must be a required check to block merging; unknown malware may pass.', '変更した依存関係を既知の情報と照合。マージ阻止には必須チェックが必要。未知のマルウェアは検出できない場合があります。'),
+  },
+  dependabot: {
+    name: text('Dependabot', 'Dependabot'), icon: 'B', color: '#4aa8ff',
+    cost: 65, zones: ['repo'], range: 4,
+    role: text('Turn new advisories into update PRs for existing releases.', '新しい脆弱性情報から既存の依存関係を更新する PR を作成。'),
+    feature: text('Alerts on known vulnerable dependencies and opens supported security updates. Updates still pass review, build and deployment; no safe update may exist.', '既知の脆弱性を通知し対応する更新 PR を作成。レビュー、ビルド、デプロイが必要で、安全な更新がない場合もあります。'),
+  },
+  leastPrivilege: {
+    name: text('Least Privilege', '最小権限'), icon: 'L', color: '#ff9561',
+    cost: 60, zones: ['build'], range: 4,
+    role: text('Contain runner hijackers by removing unnecessary powers.', '不要な権限を減らしランナー侵害の影響を封じ込め。'),
+    feature: text('Minimal token permissions and separation of untrusted jobs limit workflow blast radius. They do not sanitise arbitrary code.', '最小限のトークン権限と非信頼ジョブの分離で影響を制限。任意のコードを無害化するものではありません。'),
+  },
+  pinnedActions: {
+    name: text('Pinned Actions', 'アクションの固定'), icon: 'P', color: '#e7ca70',
+    cost: 45, zones: ['build'], range: 4,
+    role: text('Lock action revisions against mutable-tag ambushes.', 'アクションを固定しタグ差し替えを阻止。'),
+    feature: text('Pin third-party actions to reviewed full commit SHAs. A fixed revision can still contain vulnerabilities.', '確認済みの完全なコミット SHA に固定。固定したコード自体に脆弱性がない保証ではありません。'),
+  },
+  attestations: {
+    name: text('Artifact Attestations', '成果物の証明'), icon: 'A', color: '#b7eb8c',
+    cost: 60, zones: ['build'], range: 4,
+    role: text('Seal builds with their exact source and artifact identity.', 'ソースと成果物の識別情報をビルドに付与。'),
+    feature: text('Generates provenance bound to an artifact digest. A consumer must verify it; an attested artifact can still be vulnerable.', '成果物のダイジェストに由来の情報を結び付けます。利用側の検証が必要で、脆弱性がない保証ではありません。'),
+  },
+  verification: {
+    name: text('Provenance Verification', '由来の検証'), icon: 'V', color: '#c4f49e',
+    cost: 45, socket: 'verify',
+    role: text('Reject artifacts with missing or unexpected build identity.', '証明がない・期待と異なる成果物を拒否。'),
+    feature: text('Checks digest and trusted source/workflow identity at consumption. Merely generating an attestation does not enforce policy.', '利用時にダイジェストと信頼するソース・ワークフローを検証。証明の生成だけではポリシーは適用されません。'),
+  },
+  oidc: {
+    name: text('OIDC', 'OIDC'), icon: 'O', color: '#64cfff',
+    cost: 55, zones: ['deploy'], range: 4,
+    role: text('Replace stored cloud keys with scoped, short-lived access.', '保存したクラウドキーを短期・限定アクセスに置換。'),
+    feature: text('Cloud trust validates workflow identity before issuing short-lived access. Trust and permissions must be restrictive; an authorised unsafe job is still unsafe.', 'クラウドの信頼設定がワークフローを検証して短期アクセスを発行。信頼と権限の制限が重要で、認可済みの危険なジョブは安全になりません。'),
+  },
+  environments: {
+    name: text('Environments', '環境の保護'), icon: 'E', color: '#6fddff',
+    cost: 55, socket: 'deploy', hotkey: '7',
+    role: text('Require an approved release ref and deployment review.', '承認済みのリリース参照とデプロイレビューを要求。'),
+    feature: text('Environment rules restrict deployment refs and require approval. Staging health checks are separate workflow tests, not automatic environment scanning.', '環境ルールで参照と承認を要求。ステージングの正常性チェックは別途実行するテストです。'),
   },
 };
 
-// radius in tiles. `armor` is flat damage reduction per hit.
-export const ENEMIES = {
-  leak: {
-    name: { en: 'Leaked Secret', ja: '漏洩シークレット' },
-    hp: 26, speed: 2.3, armor: 0, reward: 4, damage: 1, radius: 0.17, color: '#ff3d6e', shape: 'diamond',
-  },
-  vuln: {
-    name: { en: 'Vulnerable Dependency', ja: '脆弱な依存関係' },
-    hp: 150, speed: 0.75, armor: 6, reward: 11, damage: 2, radius: 0.3, color: '#ff8a1f', shape: 'box',
-  },
-  trojan: {
-    name: { en: 'Supply-chain Trojan', ja: 'サプライチェーン・トロイ' },
-    hp: 100, speed: 1.0, armor: 2, reward: 8, damage: 2, radius: 0.27, color: '#ff2a2a', shape: 'hex',
-    split: { into: 'minion', count: 3 },
-  },
-  minion: {
-    name: { en: 'Malicious Payload', ja: '悪性ペイロード' },
-    hp: 20, speed: 1.7, armor: 0, reward: 2, damage: 1, radius: 0.12, color: '#ff5a5a', shape: 'dot',
-  },
-  thief: {
-    name: { en: 'Token Thief', ja: 'トークン窃盗犯' },
-    hp: 62, speed: 1.15, armor: 0, reward: 8, damage: 2, radius: 0.22, color: '#ffe14d', shape: 'tri',
-    blink: { every: 3.2, distance: 2.2 },
-  },
-  zeroday: {
-    name: { en: 'Zero-day', ja: 'ゼロデイ' },
-    hp: 8000, speed: 0.42, armor: 5, reward: 0, damage: 20, radius: 0.55, color: '#ff1744', shape: 'boss',
-    boss: true, noScale: true,
-    emp: { every: 7, radius: 2.4, duration: 2.5 }, // disables nearby towers
-  },
+export const THREATS = {
+  secret: { name: text('Secret Smuggler', 'シークレット密輸者'), color: '#ff527a', damage: 4 },
+  flaw: { name: text('Injection Crawler', 'インジェクション'), color: '#fc63d9', damage: 4 },
+  dependency: { name: text('CVE Hauler', 'CVE 輸送車'), color: '#ffab53', damage: 4 },
+  direct: { name: text('Rogue Merger', '不正マージ'), color: '#ffd465', damage: 5 },
+  runner: { name: text('Runner Hijacker', 'ランナー侵害'), color: '#ff7b55', damage: 5 },
+  mutable: { name: text('Tag Ambush', 'タグ差し替え'), color: '#ffcf83', damage: 4 },
+  impostor: { name: text('Artifact Impostor', '偽装成果物'), color: '#b791ff', damage: 5 },
+  cloud: { name: text('Credential Raider', '認証情報窃盗'), color: '#77a1ff', damage: 5 },
+  unapproved: { name: text('Unapproved Release', '未承認リリース'), color: '#ff6d9c', damage: 4 },
 };
 
-// Each group: { enemy, count, gap (s between spawns), delay (s after wave start) }.
-// hpMult scales enemy HP (except `noScale` enemies). bonus = credits for clearing the wave.
-export const WAVES = [
-  { name: { en: 'Recon', ja: '偵察' }, hpMult: 1.0, bonus: 30,
-    groups: [{ enemy: 'leak', count: 10, gap: 0.9 }] },
-  { name: { en: 'Credential Stuffing', ja: 'クレデンシャル・スタッフィング' }, hpMult: 1.1, bonus: 35,
-    groups: [{ enemy: 'leak', count: 14, gap: 0.6 }, { enemy: 'thief', count: 3, gap: 2, delay: 5 }] },
-  { name: { en: 'Outdated Packages', ja: '古いパッケージ' }, hpMult: 1.4, bonus: 40,
-    groups: [{ enemy: 'vuln', count: 4, gap: 2.5 }, { enemy: 'leak', count: 10, gap: 0.7, delay: 3 }] },
-  { name: { en: 'Supply Chain Attack', ja: 'サプライチェーン攻撃' }, hpMult: 1.7, bonus: 45,
-    groups: [{ enemy: 'trojan', count: 5, gap: 2.5 }, { enemy: 'leak', count: 8, gap: 0.6, delay: 6 }] },
-  { name: { en: 'Token Heist', ja: 'トークン強奪' }, hpMult: 2.25, bonus: 50,
-    groups: [{ enemy: 'thief', count: 10, gap: 1.2 }, { enemy: 'vuln', count: 3, gap: 2.5, delay: 4 }] },
-  { name: { en: 'Dependency Hell', ja: '依存地獄' }, hpMult: 2.8, bonus: 55,
-    groups: [{ enemy: 'vuln', count: 8, gap: 1.6 }, { enemy: 'trojan', count: 4, gap: 2.5, delay: 5 }] },
-  { name: { en: 'Combined Assault', ja: '複合攻撃' }, hpMult: 3.4, bonus: 60,
-    groups: [{ enemy: 'leak', count: 20, gap: 0.35 }, { enemy: 'thief', count: 6, gap: 1.4, delay: 3 },
-      { enemy: 'trojan', count: 4, gap: 2.2, delay: 8 }] },
-  { name: { en: 'Armored Advance', ja: '重装進軍' }, hpMult: 4.1, bonus: 70,
-    groups: [{ enemy: 'vuln', count: 12, gap: 1.2 }, { enemy: 'thief', count: 8, gap: 1.2, delay: 6 }] },
-  { name: { en: 'Swarm', ja: 'スウォーム' }, hpMult: 4.9, bonus: 80,
-    groups: [{ enemy: 'trojan', count: 10, gap: 1.2 }, { enemy: 'leak', count: 25, gap: 0.3, delay: 4 },
-      { enemy: 'thief', count: 8, gap: 1, delay: 10 }] },
-  { name: { en: 'Zero-day', ja: 'ゼロデイ' }, hpMult: 5.2, bonus: 0,
-    groups: [{ enemy: 'vuln', count: 6, gap: 1.5 }, { enemy: 'leak', count: 20, gap: 0.4, delay: 3 },
-      { enemy: 'zeroday', count: 1, gap: 0, delay: 8 }, { enemy: 'thief', count: 6, gap: 1.5, delay: 12 }] },
+export const ZONES = [
+  { id: 'repo', name: text('SOURCE / REVIEW', 'ソース / レビュー'), x: 1, y: 0, w: 17, h: 5, color: '#b48aff' },
+  { id: 'build', name: text('BUILD / SUPPLY CHAIN', 'ビルド / サプライチェーン'), x: 17, y: 5, w: 7, h: 8, color: '#ffb75e' },
+  { id: 'deploy', name: text('DELIVERY / TRUST', 'デリバリー / 信頼'), x: 1, y: 8, w: 16, h: 6, color: '#5ef1ff' },
 ];

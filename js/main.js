@@ -1,156 +1,162 @@
-// Boot: wires state, renderer, HUD, effects and audio; owns input and the main loop.
-import { TOWERS, ENEMIES, WAVES } from './config.js';
+import { GRID, TOWERS, THREATS, ZONES } from './config.js';
+import { SCENARIOS } from './scenarios.js';
 import { createGame, resetGame, startWave, update, on } from './state.js';
-import { placeTower, upgradeTower, upgradeCost, sellTower, towerAt } from './towers.js';
-import { canBuild, inBounds } from './map.js';
+import { placeTower, upgradeTower, sellTower, towerAt } from './towers.js';
+import { placementReason, inBounds } from './map.js';
+import { reworkUnit, rejectUnit } from './traffic.js';
+import { rotateKeys } from './enemies.js';
 import { createEffects } from './effects.js';
 import { createRenderer } from './render.js';
 import { createHud } from './hud.js';
 import { createAudio } from './audio.js';
+import { loadProgress, saveProgress } from './progress.js';
 import { loadSprites } from './sprites.js';
 import { t, loc, getLang, setLang } from './i18n.js';
 
-const STEP = 1 / 60;
+let storage;
+try { storage = window.localStorage; }
+catch (error) { console.warn('Local progress storage unavailable:', error.message); }
+const loaded = loadProgress(storage);
+const progress = loaded.data;
+setLang(progress.lang);
 const game = createGame();
-const ui = { placing: null, placingDef: null, selected: null, hover: null, speed: 1, paused: false };
-const fx = createEffects(game);
-const audio = createAudio();
+const ui = {
+  placing: null, selected: null, unitId: null, hover: null,
+  speed: 1, paused: false, menuOpen: false, result: false,
+  muted: progress.muted, reduced: progress.reduced || matchMedia('(prefers-reduced-motion: reduce)').matches,
+};
 const canvas = document.getElementById('board');
+const fx = createEffects(game);
 const renderer = createRenderer(canvas, game, fx, ui);
-loadSprites(TOWERS, ENEMIES);
+const audio = createAudio({ muted: ui.muted });
+let hud;
 
-const cancelPlacing = () => { ui.placing = null; ui.placingDef = null; };
-const playable = () => game.status === 'ready' || game.status === 'playing';
-
+function warning(key) {
+  if (!key) return;
+  const el = document.getElementById('storage-warning');
+  el.hidden = false; el.textContent = t(key);
+  console.warn(t(key));
+}
+function persist() {
+  Object.assign(progress, { lang: getLang(), muted: ui.muted, reduced: ui.reduced });
+  warning(saveProgress(storage, progress));
+}
+function clearSelection() { ui.placing = ui.selected = ui.unitId = ui.hover = null; }
+const playable = () => ['ready', 'playing'].includes(game.status) && !ui.menuOpen;
 const actions = {
+  launch(id, options = {}) {
+    resetGame(game, { scenarioId: id, sandbox: false, allArsenal: false, ...options });
+    clearSelection(); ui.paused = false; ui.speed = 1;
+    hud.refresh(); audio.unlock();
+  },
   selectTower(type) {
-    audio.unlock();
-    if (!playable()) return;
-    if (ui.placing === type) return cancelPlacing();
-    if (game.credits < TOWERS[type].cost) { hud.toast(t('noCredits')); audio.play('error'); return; }
-    ui.placing = type;
-    ui.placingDef = TOWERS[type];
-    ui.selected = null;
-    audio.play('click');
+    if (!playable() || !game.scenario.arsenal.includes(type)) return;
+    ui.placing = ui.placing === type ? null : type; ui.selected = ui.unitId = null;
+    if (ui.placing) hud.boardStatus(`${t('placing')}: ${loc(TOWERS[type].name)}. ${loc(TOWERS[type].role)}`);
+    audio.unlock(); audio.play('click');
   },
-  startWave() {
-    audio.unlock();
-    startWave(game);
-  },
-  toggleSpeed() { ui.speed = ui.speed === 1 ? 2 : 1; audio.play('click'); },
+  startWave() { if (playable()) { audio.unlock(); startWave(game); } },
+  toggleSpeed() { ui.speed = ui.speed === 1 ? 2 : 1; },
   togglePause() { ui.paused = !ui.paused; },
-  toggleMute() { hud.syncToggles(audio.toggleMute()); audio.unlock(); },
-  toggleLang() { setLang(getLang() === 'en' ? 'ja' : 'en'); },
-  upgrade() {
-    if (!ui.selected || upgradeCost(ui.selected) == null) return;
-    if (!upgradeTower(game, ui.selected)) { hud.toast(t('noCredits')); audio.play('error'); }
-  },
-  sell() {
-    if (!ui.selected) return;
-    sellTower(game, ui.selected);
-    ui.selected = null;
-  },
-  begin() { audio.unlock(); audio.play('click'); hud.showOverlay(null); },
+  toggleMute() { ui.muted = audio.toggleMute(); audio.unlock(); persist(); },
+  toggleLang() { setLang(getLang() === 'en' ? 'ja' : 'en'); persist(); },
+  toggleReduced(reduced) { ui.reduced = reduced; document.body.classList.toggle('reduced', reduced); persist(); },
+  upgrade() { if (playable() && ui.selected) upgradeTower(game, ui.selected); },
+  sell() { if (playable() && ui.selected) { sellTower(game, ui.selected); ui.selected = null; } },
+  rework(id) { if (playable()) reworkUnit(game, game.units.find((u) => u.id === id)); },
+  reject(id) { if (playable()) rejectUnit(game, game.units.find((u) => u.id === id)); },
+  rotate() { if (playable()) rotateKeys(game); },
   restart() {
-    resetGame(game);
-    cancelPlacing();
-    ui.selected = null;
-    ui.paused = false;
-    hud.refresh();
-    hud.showOverlay(null);
+    resetGame(game); clearSelection(); ui.paused = false; ui.speed = 1; hud.refresh();
+  },
+  next() {
+    const index = SCENARIOS.findIndex((s) => s.id === game.scenario.id);
+    if (index + 1 < SCENARIOS.length) actions.launch(SCENARIOS[index + 1].id);
   },
 };
+hud = createHud(game, ui, actions, progress);
+loadSprites(TOWERS, THREATS);
+document.body.classList.toggle('reduced', ui.reduced);
+warning(loaded.warning);
 
-const hud = createHud(game, ui, actions);
-hud.syncToggles(audio.isMuted());
-hud.showOverlay('intro');
-
-// ── game events → sound + banners ─────────────────────────────────────────────
+for (const name of ['place', 'upgrade', 'sell']) on(game, name, () => audio.play(name));
 on(game, 'fire', ({ kind }) => audio.play(kind));
-for (const name of ['impact', 'kill', 'bossDown', 'baseHit', 'blink', 'emp', 'place', 'upgrade', 'sell']) {
-  on(game, name, () => audio.play(name));
-}
-on(game, 'waveStart', ({ wave, def }) => {
-  hud.banner(t('waveBanner', { n: wave }), loc(def.name), def.groups.some((g) => ENEMIES[g.enemy].boss) ? 'boss' : '');
-  audio.play('waveStart');
-});
-on(game, 'spawn', ({ enemy }) => { if (enemy.def.boss) audio.play('bossAlarm'); });
-on(game, 'waveCleared', ({ bonus, wave }) => {
-  if (game.status === 'won') return;
-  const next = WAVES[wave];
-  hud.banner(t('cleared', { bonus }), next ? `${t('nextWave')}: ${loc(next.name)}` : '', 'ok');
-  audio.play('waveCleared');
-});
+on(game, 'deployed', () => audio.play('waveCleared'));
+on(game, 'remediated', () => audio.play('kill'));
+on(game, 'baseHit', () => audio.play('baseHit'));
+on(game, 'actionError', ({ reason }) => { hud.toast(t(reason)); audio.play('error'); });
+on(game, 'waveStart', ({ def }) => { hud.banner(loc(def.name)); audio.play('waveStart'); });
+on(game, 'waveCleared', () => { hud.banner(t('passed')); audio.play('waveCleared'); });
 on(game, 'gameOver', ({ won }) => {
+  clearSelection();
+  if (won && !game.sandbox) {
+    progress.completed[game.scenario.id] = Math.max(progress.completed[game.scenario.id] || 0, game.hp);
+    persist();
+  }
   audio.play(won ? 'win' : 'lose');
-  cancelPlacing();
-  setTimeout(() => game.status !== 'playing' && game.status !== 'ready' && hud.showOverlay(won ? 'win' : 'lose'), won ? 1800 : 1000);
+  hud.showResult();
 });
 
-// ── input ─────────────────────────────────────────────────────────────────────
-canvas.addEventListener('mousemove', (ev) => {
-  const tile = renderer.tileFromEvent(ev);
-  ui.hover = inBounds(tile.col, tile.row) ? tile : null;
-  canvas.style.cursor = ui.placing ? 'crosshair' : ui.hover && towerAt(game, ui.hover.col, ui.hover.row) ? 'pointer' : 'default';
-});
-canvas.addEventListener('mouseleave', () => { ui.hover = null; });
-canvas.addEventListener('contextmenu', (ev) => { ev.preventDefault(); cancelPlacing(); ui.selected = null; });
-canvas.addEventListener('click', (ev) => {
-  audio.unlock();
+function interact(col, row, repeat = false) {
   if (!playable()) return;
-  const { col, row } = renderer.tileFromEvent(ev);
-  const existing = towerAt(game, col, row);
   if (ui.placing) {
-    if (existing) { cancelPlacing(); ui.selected = existing; return; }
-    if (!canBuild(game, col, row)) { hud.toast(t('blocked')); audio.play('error'); return; }
-    if (game.credits < ui.placingDef.cost) { hud.toast(t('noCredits')); audio.play('error'); return; }
-    placeTower(game, ui.placing, col, row);
-    if (!ev.shiftKey || game.credits < ui.placingDef.cost) cancelPlacing();
+    const reason = placementReason(game, ui.placing, col, row);
+    if (reason) { hud.toast(t(reason)); return; }
+    const tower = placeTower(game, ui.placing, col, row);
+    if (tower && !repeat) { ui.placing = null; ui.selected = tower; }
     return;
   }
-  ui.selected = existing;
-});
+  ui.selected = towerAt(game, col, row);
+  ui.unitId = null;
+  if (!ui.selected) ui.unitId = game.units.find((u) => ['moving', 'held'].includes(u.state) && Math.hypot(u.x - col - 0.5, u.y - row - 0.5) < 0.85)?.id ?? null;
+  const node = Object.values(game.map.nodes).find((n) => n.x === col && n.y === row);
+  hud.boardStatus(ui.selected ? `${t('selected')}: ${loc(ui.selected.def.name)}` : node ? loc(node.name) : `${col + 1}, ${row + 1}`);
+}
 
+canvas.addEventListener('pointermove', (ev) => { const tile = renderer.tileFromEvent(ev); ui.hover = inBounds(tile.col, tile.row) ? tile : null; });
+canvas.addEventListener('pointerleave', () => { if (document.activeElement !== canvas) ui.hover = null; });
+canvas.addEventListener('click', (ev) => { audio.unlock(); const { col, row } = renderer.tileFromEvent(ev); interact(col, row, ev.shiftKey); });
+canvas.addEventListener('contextmenu', (ev) => { ev.preventDefault(); clearSelection(); });
+canvas.addEventListener('keydown', (ev) => {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(ev.key)) return;
+  ev.preventDefault();
+  const pos = ui.hover || { col: 4, row: 2 };
+  const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+  if (delta) ui.hover = { col: Math.max(0, Math.min(GRID.cols - 1, pos.col + delta[0])), row: Math.max(0, Math.min(GRID.rows - 1, pos.row + delta[1])) };
+  else { ui.hover = pos; interact(pos.col, pos.row, ev.shiftKey); }
+  const p = ui.hover;
+  const node = Object.values(game.map.nodes).find((n) => n.x === p.col && n.y === p.row);
+  const zone = ZONES.find((z) => p.col >= z.x && p.col < z.x + z.w && p.row >= z.y && p.row < z.y + z.h);
+  hud.boardStatus(`${p.col + 1}, ${p.row + 1} · ${loc(node?.name || zone?.name)}${ui.placing ? ` · ${t(placementReason(game, ui.placing, p.col, p.row) || 'feedback')}` : ''}`);
+});
 window.addEventListener('keydown', (ev) => {
-  if (ev.target.closest?.('input, textarea')) return;
-  const k = ev.key.toLowerCase();
-  const tower = Object.entries(TOWERS).find(([, d]) => d.hotkey === ev.key);
-  if (tower) return actions.selectTower(tower[0]);
-  if (k === ' ') { ev.preventDefault(); if (document.getElementById('overlay').classList.contains('show')) return; actions.startWave(); }
-  else if (k === 'f') actions.toggleSpeed();
-  else if (k === 'p') actions.togglePause();
-  else if (k === 'm') actions.toggleMute();
-  else if (k === 'l') actions.toggleLang();
-  else if (k === 'u') actions.upgrade();
-  else if (k === 's') actions.sell();
-  else if (k === 'escape') { cancelPlacing(); ui.selected = null; }
+  if (ui.menuOpen || ev.target.closest?.('input,select,textarea,button,summary')) return;
+  const key = ev.key.toLowerCase();
+  const type = Object.keys(TOWERS).find((id) => TOWERS[id].hotkey === key);
+  if (type) { ev.preventDefault(); actions.selectTower(type); }
+  if (key === ' ') { ev.preventDefault(); actions.startWave(); }
+  if (key === 'p') actions.togglePause();
+  if (key === 'f') actions.toggleSpeed();
+  if (key === 'm') actions.toggleMute();
+  if (key === 'l') actions.toggleLang();
+  if (key === 'u') actions.upgrade();
+  if (key === 's') actions.sell();
+  if (key === 'escape') clearSelection();
 });
-
-window.addEventListener('resize', () => renderer.resize());
-document.fonts?.ready.then(() => renderer.resize());
-
-// ── main loop (fixed timestep, speed multiplier) ─────────────────────────────
-let lastTs = performance.now();
-let acc = 0;
-function frame(ts) {
-  const real = Math.min(0.1, (ts - lastTs) / 1000);
-  lastTs = ts;
-  if (!ui.paused) acc += real * ui.speed;
-  let steps = 0;
-  while (acc >= STEP && steps < 32) {
-    update(game, STEP);
-    fx.update(STEP);
-    acc -= STEP;
-    steps++;
-  }
-  if (steps >= 32) acc = 0;
-  const boss = game.enemies.some((e) => e.def.boss);
-  audio.setIntensity(game.status !== 'playing' ? 0 : boss ? 2 : game.waveActive ? 1 : 0);
-  renderer.draw(ts / 1000);
-  hud.sync();
+window.addEventListener('resize', renderer.resize);
+document.fonts.ready.then(renderer.resize);
+let last = performance.now(), accumulator = 0;
+function frame(now) {
+  const elapsed = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!ui.paused && !ui.menuOpen) accumulator += elapsed * ui.speed;
+  else accumulator = 0;
+  while (accumulator >= 1 / 60) { update(game, 1 / 60); accumulator -= 1 / 60; }
+  fx.update(elapsed);
+  renderer.draw(now / 1000); hud.sync();
+  audio.setIntensity(ui.menuOpen || ui.paused || !game.waveActive ? 0 : game.hp < 8 ? 2 : 1);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-
-// Handy for debugging and automated smoke tests.
-window.__dtr = { game, ui, actions, fx };
+hud.showMenu(false);
+window.__dtr = { game, ui, actions, fx, hud, progress };

@@ -1,124 +1,73 @@
-// Headless balance simulator: runs the real game logic with scripted players.
-//   node tools/simulate.mjs            → summary for every strategy (20 runs each)
-//   node tools/simulate.mjs decent -v  → per-wave log for one strategy
-//   node tools/simulate.mjs --hp=1.3   → try all waves with 30% more enemy HP
+// Seeded balance runs exercise the browser's real simulation. No dependencies.
+import { pathToFileURL } from 'node:url';
 import { createGame, startWave, update } from '../js/state.js';
-import { placeTower, upgradeTower, upgradeCost, towerStats } from '../js/towers.js';
-import { canBuild, pointAt } from '../js/map.js';
-import { GRID, TOWERS, WAVES } from '../js/config.js';
+import { SCENARIOS } from '../js/scenarios.js';
+import { placeTower } from '../js/towers.js';
+import { reworkUnit, rejectUnit } from '../js/traffic.js';
+import { rotateKeys } from '../js/enemies.js';
 
-const DT = 1 / 60;
-
-// How much of the path a tower on (col,row) would cover with the given range.
-function coverage(game, col, row, range) {
-  let n = 0;
-  for (let d = 0; d < game.path.length; d += 0.25) {
-    const p = pointAt(game.path, d);
-    if (Math.hypot(p.x - col - 0.5, p.y - row - 0.5) <= range) n++;
-  }
-  return n;
-}
-
-function bestTile(game, type, jitter = 0) {
-  const def = TOWERS[type];
-  const range = def.levels[0].range ?? 0;
-  let best = null;
-  for (let c = 0; c < GRID.cols; c++) for (let r = 0; r < GRID.rows; r++) {
-    if (!canBuild(game, c, r)) continue;
-    const score = (range ? coverage(game, c, r, range) : -c) + Math.random() * jitter;
-    if (!best || score > best.score) best = { c, r, score };
-  }
-  return best;
-}
-
-function randomTile(game) {
-  for (let i = 0; i < 500; i++) {
-    const c = Math.floor(Math.random() * GRID.cols), r = Math.floor(Math.random() * GRID.rows);
-    if (canBuild(game, c, r)) return { c, r };
-  }
-  return null;
-}
-
-function doAction(game, action, smart) {
-  if (action.startsWith('up')) {
-    const want = action.split(':')[1];
-    const cands = game.towers.filter((t) => upgradeCost(t) != null && (!want || want === '*' || t.type === want));
-    cands.sort((a, b) => upgradeCost(a) - upgradeCost(b));
-    const t = cands[0];
-    if (!t) return 'skip';
-    return game.credits >= upgradeCost(t) ? (upgradeTower(game, t), 'ok') : 'wait';
-  }
-  if (game.credits < TOWERS[action].cost) return 'wait';
-  const tile = smart ? bestTile(game, action, smart === 'jitter' ? 25 : 0) : randomTile(game);
-  if (!tile) return 'skip';
-  return placeTower(game, action, tile.c, tile.r) ? 'ok' : 'skip';
-}
-
-const STRATEGIES = {
-  // A sensible player who reads the tooltips: mixes damage, armor strip, control and beam.
-  decent: {
-    smart: 'jitter',
-    plan: ['secretScanning', 'secretScanning', 'dependabot', 'branchProtection', 'codeql', 'secretScanning',
-      'dependabot', 'up:secretScanning', 'codeql', 'branchProtection', 'up:dependabot', 'autofix', 'up:codeql',
-      'dependabot', 'codeql', 'up:*', 'up:*', 'codeql', 'up:*', 'dependabot', 'up:*', 'codeql', 'up:*', 'up:*',
-      'secretScanning', 'up:*', 'codeql', 'up:*'],
-  },
-  // Same idea but builds slightly sub-optimally (no control tower, late armor strip).
-  casual: {
-    smart: 'jitter',
-    plan: ['secretScanning', 'secretScanning', 'secretScanning', 'codeql', 'secretScanning', 'up:secretScanning',
-      'dependabot', 'codeql', 'up:*', 'up:*', 'autofix', 'codeql', 'up:*', 'dependabot', 'up:*', 'secretScanning',
-      'up:*', 'codeql', 'up:*', 'up:*'],
-  },
-  // Ignores armor entirely: only the cheapest tower.
-  spam: { smart: true, plan: Array.from({ length: 40 }, (_, i) => (i % 3 === 2 ? 'up:*' : 'secretScanning')) },
-  // Random tower types on random tiles.
-  novice: { smart: false, plan: Array.from({ length: 40 }, () => Object.keys(TOWERS)[Math.floor(Math.random() * 5)]) },
+export const PLACEMENTS = {
+  pushProtection: [4, 2], rulesets: [14, 2], environments: [7, 10],
+  codeql: [12, 1], autofix: [13, 1], dependencyReview: [12, 3],
+  dependabot: [11, 1], leastPrivilege: [20, 5], pinnedActions: [22, 6],
+  attestations: [20, 8], verification: [15, 10], oidc: [8, 9], secretScanning: [7, 3],
 };
+const strategies = ['layered', 'field-repair', 'scanners', 'gates', 'spam', 'reject-all', 'bypass', 'no-build'];
 
-function spend(game, s) {
-  while (s.i < s.plan.length) {
-    const r = doAction(game, s.plan[s.i], s.smart);
-    if (r === 'wait') return;
-    s.i++;
+export function command(game, strategy) {
+  const wanted = Object.keys(PLACEMENTS).filter((type) => game.scenario.arsenal.includes(type));
+  for (const type of wanted) {
+    const def = (strategy === 'field-repair' && ['pushProtection', 'autofix'].includes(type)) ||
+      (strategy === 'scanners' && !['secretScanning', 'codeql', 'dependencyReview'].includes(type)) ||
+      (strategy === 'gates' && !['pushProtection', 'rulesets', 'environments', 'verification'].includes(type)) ||
+      (strategy === 'spam' && type !== 'secretScanning') ||
+      (['reject-all', 'no-build'].includes(strategy)) ||
+      (strategy === 'bypass' && ['rulesets', 'environments', 'verification'].includes(type));
+    if (def || game.towers.some((t) => t.type === type)) continue;
+    placeTower(game, type, ...PLACEMENTS[type]);
   }
-}
-
-function run(name, verbose) {
-  const strat = STRATEGIES[name];
-  const s = { plan: [...strat.plan], i: 0, smart: strat.smart };
-  if (name === 'novice') s.plan = Array.from({ length: 40 }, () => Object.keys(TOWERS)[Math.floor(Math.random() * 5)]);
-  const game = createGame();
-  const log = [];
-  for (let w = 0; w < WAVES.length && game.status !== 'lost'; w++) {
-    spend(game, s);
-    startWave(game);
-    let t = 0, reach = 0;
-    while (game.waveActive && game.status === 'playing' && t < 600) {
-      update(game, DT);
-      for (const e of game.enemies) reach = Math.max(reach, e.dist / game.path.length);
-      t += DT;
-      if (Math.floor(t / DT) % 120 === 0) spend(game, s); // builds mid-wave every 2s
+  if (['layered', 'field-repair', 'scanners', 'bypass'].includes(strategy)) {
+    if ([...game.exposures.values()].some((e) => !e.revoked && e.unit.revealed)) rotateKeys(game);
+    for (const unit of game.units) {
+      if (unit.state === 'held' && !unit.repair && ['sourceFlaw', 'vulnerableDependency', 'stagingFailed'].includes(unit.hold?.reason)) reworkUnit(game, unit);
     }
-    log.push({ wave: game.wave, hp: game.hp, credits: game.credits, towers: game.towers.length, secs: Math.round(t), reach: Math.round(reach * 100) + '%' });
   }
-  if (verbose) {
-    console.table(log);
-    console.log(game.towers.map((t) => `${t.type}@${t.col},${t.row} L${t.level + 1}`).join('  '));
-  }
-  return { won: game.status === 'won', lostAt: game.status === 'lost' ? game.wave : null, hp: game.hp };
+  if (strategy === 'reject-all') for (const unit of game.units) if (['moving', 'held'].includes(unit.state)) rejectUnit(game, unit);
+  // A deliberately non-remediating gate strategy rejects its blocked cargo rather than hanging forever.
+  if (strategy === 'gates') for (const unit of game.units) if (unit.state === 'held' && ['missingCodeQL', 'missingDependencyReview', 'sourceFlaw', 'vulnerableDependency'].includes(unit.hold?.reason)) rejectUnit(game, unit);
 }
 
-const args = process.argv.slice(2);
-const hpArg = args.find((a) => a.startsWith('--hp='));
-if (hpArg) for (const w of WAVES) w.hpMult *= Number(hpArg.slice(5)); // tuning aid: scale all wave HP
-const [only, flag] = args.filter((a) => !a.startsWith('--'));
-const names = only ? [only] : Object.keys(STRATEGIES);
-const N = only && flag === '-v' ? 1 : 20;
-for (const name of names) {
-  const results = Array.from({ length: N }, () => run(name, N === 1));
-  const wins = results.filter((r) => r.won).length;
-  const lost = results.filter((r) => !r.won).map((r) => r.lostAt);
-  const avgHp = results.filter((r) => r.won).reduce((a, r) => a + r.hp, 0) / (wins || 1);
-  console.log(`${name.padEnd(7)} wins ${wins}/${N}  avg HP on win ${avgHp.toFixed(1)}  lost at waves [${lost.sort((a, b) => a - b).join(',')}]`);
+export function run(scenarioId, strategy = 'layered', seed = 42) {
+  if (!strategies.includes(strategy)) throw new Error(`Unknown strategy: ${strategy}`);
+  const game = createGame({ scenarioId, seed });
+  let ticks = 0;
+  while (['ready', 'playing'].includes(game.status) && ticks < 60 * 600) {
+    if (ticks % 30 === 0) command(game, strategy);
+    if (!game.waveActive) startWave(game);
+    update(game, 1 / 60);
+    ticks++;
+  }
+  if (['ready', 'playing'].includes(game.status)) {
+    throw new Error(`Unfinished simulation: ${scenarioId}/${strategy}/${seed}; holds=${game.units.filter((u) => u.state === 'held').map((u) => u.hold.reason).join(',')}; debt=${game.debt}`);
+  }
+  return { won: game.status === 'won', shipped: game.stats.delivered, hp: game.hp, game };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2);
+  const chosen = args.find((s) => !s.startsWith('--'));
+  const seeds = Number(args.find((s) => s.startsWith('--seeds='))?.split('=')[1] || 20);
+  if (!Number.isInteger(seeds) || seeds < 1) throw new Error('seeds must be a positive integer');
+  let failed = false;
+  for (const scenario of SCENARIOS) {
+    for (const strategy of chosen ? [chosen] : strategies) {
+      const results = Array.from({ length: seeds }, (_, i) => run(scenario.id, strategy, i + 1));
+      const wins = results.filter((r) => r.won).length;
+      const avg = (key) => (results.reduce((n, r) => n + r[key], 0) / seeds).toFixed(1);
+      console.log(`${scenario.id.padEnd(19)} ${strategy.padEnd(10)} wins ${wins}/${seeds}  shipped ${avg('shipped')}  integrity ${avg('hp')}`);
+      if (['layered', 'field-repair'].includes(strategy) && wins < Math.ceil(seeds * 0.8)) failed = true;
+      if (['reject-all', 'no-build'].includes(strategy) && wins !== 0) failed = true;
+    }
+  }
+  if (failed) process.exitCode = 1;
 }

@@ -1,142 +1,147 @@
-# Defend the Repo
+# Defend the System
 
-A neon tower-defense game in the browser. Threats stream from the **Internet** toward your
-`main` branch, and you hold the line with GitHub's security features as towers: Secret
-Scanning, Dependabot, CodeQL, Branch Protection and Copilot Autofix.
+**Keep shipping. Hold the line.** A browser strategy game about defending software's journey
+from a developer's workstation to production. Formerly **Defend the Repo**.
 
-It is a static site: plain HTML, ES modules and Canvas 2D. There is no backend, no build step
-and no CDN, and all art and sound are procedural.
+Healthy releases share the routes with secret smugglers, vulnerable packages, rogue mergers,
+runner hijackers, and artifact impostors. Place GitHub security tools where they belong:
+scanners in SDLC zones, gates at trust boundaries, and repair drones beside pull requests.
+Win by shipping enough clean releases **and** surviving every assault. Blocking everything loses.
 
-![Defend the Repo, wave 7](docs/screenshot.png)
+Plain HTML, ES modules, Canvas 2D, and procedural art/audio. No backend, build step, framework,
+CDN, account, cloud credentials, live repository access, or analytics. Fonts are vendored.
 
-## Run it
+## Run
 
 ```bash
-cd defend-the-repo
-python3 -m http.server 8000
-# open http://localhost:8000
+python3 -m http.server 8000 --bind 127.0.0.1
+# Open http://localhost:8000/
 ```
 
-You need a local server because ES modules don't load from `file://`. Any static server works.
+Use an HTTP server rather than `file://` for ES modules. For GitHub Pages, publish the repository
+root as a static site; all application paths are relative.
 
-**Deploy to GitHub Pages:** push the folder as-is and enable Pages on the branch root. Nothing
-needs building, and all paths are relative.
+## Play
 
-## How to play
+Choose **Campaign** for six progressively unlocked missions, or **Sandbox** to access every map
+immediately. Sandbox has a selectable seed, traffic intensity, full/scenario arsenal, and an
+extra engineering grant. Sandbox wins do not unlock campaign progress.
 
-Enemies follow the glowing path from the **INTERNET** gate to the `main` vault. Each enemy
-that reaches the vault costs base HP. You lose at 0 HP and win by surviving all 10 waves.
+1. Read the release objective and incoming assault.
+2. Select a defence. Valid zone tiles or the matching gate socket light up.
+3. Place complementary tools, then launch the assault.
+4. Repair held shipments, rotate detected exposed keys, and let normal reviews/checks run.
+5. Fund upgrades with clean deployments. Survive the last assault and meet the shipping quota.
 
 | Input | Action |
-|---|---|
-| `1`–`5` or click a card | Select a tower to build |
-| Click a tile beside the path | Place it (Shift-click places several) |
-| Right-click / `Esc` | Cancel placement or deselect |
-| Click a tower | Inspect it, then upgrade (`U`) or sell (`S`, 70% refund) |
-| `Space` | Start the next wave |
-| `F` / `P` | 1x/2x speed, pause |
-| `M` / `L` | Mute, English/日本語 |
+| --- | --- |
+| Click/tap a defence, then a highlighted tile/socket | Build |
+| `1`–`7` | Select the corresponding labelled defence |
+| Shift-click / Shift-Enter | Keep placing the same defence |
+| Click a tower | Inspect feature details, upgrade, or sell |
+| `U` / `S` | Upgrade once / sell for 70% of spending |
+| Tab to the board, arrow keys, Enter | Aim and place/select without a mouse |
+| Right-click / `Esc` | Cancel selection |
+| `Space` | Launch the next assault |
+| `P` / `F` | Pause / 1x–2x speed |
+| `M` / `L` | Sound / English–Japanese |
 
-Hover a tower card to see its role, stats and a one-line description of the real GitHub
-feature.
+Use **Operations** below the board for explicit hold reasons and rework/rejection controls.
+Routine reviews, checks, secret removal after a blocked push, builds, and deployment approvals are
+automated; there is no per-PR approval chore. Rework costs 8 engineering credits.
+On narrow screens the board scrolls horizontally instead of shrinking its targets.
+Reduced motion covers Canvas effects and CSS. Feature details are available by keyboard and touch,
+not only on hover. Local progress/preferences persist when browser storage is available; failures
+are shown explicitly.
 
-### Towers
+## The battlefield
 
-| Tower | Cost | Behaviour |
-|---|---|---|
-| Secret Scanning | 55 | Instant hit, ×3 damage vs Leaked Secrets |
-| Dependabot | 85 | Slow homing shot that permanently strips armor |
-| CodeQL | 130 | Long-range piercing beam |
-| Branch Protection | 70 | Slow aura plus a periodic stun pulse ("review required") |
-| Copilot Autofix | 120 | Repairs base HP during waves |
+```text
+Workstation -> push -> branch -> PR -> merge -> main -> CI build
+                               ^                       |
+OSS dependency changes --------+                       v
+External contributions --------+                  Artifact -> verify
+OSS package downloads -------------------> CI          |
+                                                       v
+Production <---- deployment gate <---- staging <--------+
+```
 
-### Threats
+Dependency changes and package downloads are different routes. A package convoy represents the
+release consuming that package, not an independently deployable source package.
+Late advisories produce dependency debt; a Dependabot update PR must pass through the delivery
+pipeline before that debt disappears.
 
-Leaked Secret (fast, fragile) · Vulnerable Dependency (armored tank) · Supply-chain Trojan
-(splits into 3 payloads) · Token Thief (blinks ahead along the path) · **Zero-day** boss on
-wave 10 (8000 HP, EMP pulse that disables nearby towers).
+| Mission | New pressure |
+| --- | --- |
+| First Shipment | Secret prevention versus detection and credential response |
+| Merge Under Fire | CodeQL, Autofix, review/check enforcement, direct-push raiders |
+| Dependency Storm | Dependency review versus advisory-driven Dependabot updates |
+| Factory Intrusion | External contributions, package downloads, minimal privileges, pinned actions |
+| Release Lockdown | Artifact identity, OIDC, environment approval, actual deployment |
+| System Siege | Combined routes, late advisories, and a flaw requiring manual rework |
+
+## Features, not interchangeable guns
+
+- **Push Protection** prevents recognised secrets entering the repository. **Secret Scanning**
+  detects exposed credentials; detection or deleting code does not revoke them.
+- **CodeQL** supplies source findings. **Rulesets** enforce configured review/check requirements.
+  Neither is a universal detector or runtime firewall.
+- **Copilot Autofix** suggests eligible patches. Applied patches invalidate old evidence and rerun
+  review/checks; it never heals production directly. Some findings need manual rework.
+- **Dependency Review** checks introduced dependency changes against known advisories.
+  **Dependabot** addresses already-present dependency vulnerabilities with update PRs.
+- **Least Privilege** contains build-job powers; **Pinned Actions** prevent mutable-reference
+  substitution. Neither makes arbitrary workflow code safe.
+- **Artifact Attestations** bind build provenance to a digest. **Provenance Verification** enforces
+  expected identity downstream. A valid attestation does not mean vulnerability-free software.
+- **OIDC** models scoped, short-lived cloud access with restrictive trust. **Environments** enforce
+  release-ref and deployment-review requirements. Staging health tests are separate workflow tests.
+
+This is a local game, not a feature configurator or a complete attack simulator. Manual incident
+response, staging tests, and integrity are game abstractions. Not all these controls are paid
+Advanced Security features: Code Security, Secret Protection, repository governance, and Actions
+have different availability and configuration requirements.
 
 ## Project structure
 
-```
-index.html          layout shell (top bar, board, sidebar, overlays)
-css/style.css       dark neon theme
-js/
-  config.js         ALL tuning data: grid, path, economy, TOWERS, ENEMIES, WAVES
-  events.js         tiny event bus (on / emit) — logic → presentation
-  map.js            path geometry, pointAt(dist), build rules
-  state.js          game state, waves, fixed-step update()
-  enemies.js        spawn, movement, abilities (split / blink / EMP), damage + armor
-  towers.js         place / upgrade / sell, one behaviour per tower `kind`
-  render.js         procedural Canvas 2D drawing (board, towers, enemies, beams)
-  effects.js        particles, floating numbers, screen shake (listens to events)
-  hud.js            DOM HUD: stats, tower cards, tooltips, inspector, overlays
-  i18n.js           EN / JA strings
-  audio.js          procedural Web Audio SFX + adaptive music
-  sprites.js        optional sprite loader (assets/ hook)
-  main.js           boot, input, actions, main loop
-assets/             vendored fonts + optional sprites (see assets/README.md)
-tools/
-  simulate.mjs      headless balance simulator (Node)
-  smoke_test.py     end-to-end browser test (Playwright)
+```text
+index.html / css/style.css   responsive shell, dialogs, HUD, accessible controls
+js/config.js                defence/threat tuning and SDLC zones
+js/scenarios.js             authored routes, nodes, six missions, objectives
+js/map.js                   edge geometry and shared placement validation
+js/state.js                 seeded simulation, assaults, reset and mission outcomes
+js/traffic.js               shipments, gate queues, evidence, repairs, builds and deployment
+js/enemies.js               detection, credential exposure, incidents, immutable history
+js/towers.js                placement, upgrades, selling and stage-compatible coverage
+js/render.js / effects.js    procedural network board, convoys and event-driven effects
+js/hud.js / main.js          campaign/sandbox, inspectors, input and fixed-step loop
+js/i18n.js / progress.js     EN/JA content and validated local progress
+js/audio.js / sprites.js     procedural audio and optional sprite hook
+tools/logic.test.mjs         focused simulation regressions
+tools/simulate.mjs           seeded balance strategies using the real engine
+tools/smoke_test.py          browser acceptance flows
 ```
 
-Logic modules (`config`, `events`, `map`, `state`, `enemies`, `towers`) never touch the DOM.
-That keeps them testable in Node and means presentation and logic can be built in parallel.
+Logic modules do not access the DOM. New defences can reuse a placement/visual pattern, but new
+security semantics require an explicit checkpoint behaviour and tests; they are not merely another
+damage multiplier. See [DESIGN-SUMMARY.md](DESIGN-SUMMARY.md) for contracts and
+[demo notes](docs/DEMO-NOTES.md) for walkthroughs and limitations.
 
-## Add a tower in one entry
-
-Every tower is data. Add an entry to `TOWERS` in `js/config.js` that reuses an existing `kind`
-(`hitscan`, `projectile`, `beam`, `aura`, `support`). The card, hotkey, tooltip, placement and
-upgrades all appear automatically:
-
-```js
-pushProtection: {
-  name: { en: 'Push Protection', ja: 'プッシュ保護' },
-  feature: {
-    en: 'Blocks commits containing secrets before they ever reach the repository.',
-    ja: 'シークレットを含むコミットを、リポジトリに届く前にブロックします。',
-  },
-  role: { en: 'Rapid instant hits, short range.', ja: '高速の即着弾、短射程。' },
-  kind: 'hitscan', icon: 'lock', color: '#b388ff', hotkey: '6', cost: 60,
-  levels: [
-    { range: 2.0, rate: 3.0, damage: 6 },
-    { upgradeCost: 70, range: 2.3, rate: 4.0, damage: 10 },
-  ],
-},
-```
-
-An icon name with no procedural drawing falls back to a letter glyph. To add custom art, drop a
-PNG into `assets/sprites/` and add a `sprite: 'assets/sprites/<name>.png'` field (see
-`assets/README.md`).
-
-## Balance and tests
+## Validation
 
 ```bash
-node tools/simulate.mjs             # 20 runs × 4 player strategies, headless
-node tools/simulate.mjs decent -v   # per-wave log for one strategy
-node tools/simulate.mjs --hp=1.2    # try all waves with +20% enemy HP
+node --test tools/logic.test.mjs
+node tools/simulate.mjs                         # 20 seeds x 8 strategies x 6 missions
+node tools/simulate.mjs field-repair --seeds=20  # alternative viable build
 
-# browser smoke test (needs Python Playwright + Chrome/Chromium) with a server running
-python tools/smoke_test.py http://localhost:8000/ ./shots
+# Optional browser-test setup; the game itself has no dependencies.
+python3 -m venv .venv
+.venv/bin/python -m pip install playwright
+.venv/bin/python -m playwright install chromium
+# With the static server running:
+.venv/bin/python tools/smoke_test.py http://localhost:8000/
 ```
 
-Current tuning, from `simulate.mjs` with 20 runs each:
-
-- A **decent** player who builds varied towers and upgrades wins 95–100% of runs.
-- A **casual** player wins about 30% and usually falls on wave 9 or 10.
-- **Cheapest-tower spam** always dies on wave 8.
-- **Random placement** dies between waves 2 and 8.
-
-The smoke test does the following and fails if the page logs any console or network error:
-
-- loads the page and opens a tooltip
-- places towers and checks that the path can't be built on
-- plays wave 1 to the end
-- upgrades and sells a tower
-- toggles JA/EN, mute and speed
-- fast-forwards to the end screen and restarts
-
-See [DESIGN-SUMMARY.md](DESIGN-SUMMARY.md) for the rebuild spec and
-[docs/DEMO-NOTES.md](docs/DEMO-NOTES.md) for demo context, known risks and the improvement
-backlog.
+The simulator fails on unfinished runs, inadequate layered/recovery win rates, or victories for
+reject-all/no-build strategies. Fixed-seed results are reproducible. These scripted checks validate
+rules and baseline balance, **not** evidence that unfamiliar human players find the game intuitive.
