@@ -1,249 +1,224 @@
-// DOM HUD: stats bar, tower cards + tooltips, inspector, incoming preview, banners, overlays.
-// Tower cards are generated from config.js, so a new TOWERS entry appears here automatically.
-import { TOWERS, ENEMIES, WAVES } from './config.js';
-import { t, loc, onLangChange } from './i18n.js';
-import { towerStats, upgradeCost, sellValue } from './towers.js';
+import { TOWERS, THREATS, ZONES } from './config.js';
+import { SCENARIOS, NODES } from './scenarios.js';
+import { getLang, t, loc, onLangChange } from './i18n.js';
+import { upgradeCost, sellValue } from './towers.js';
 import { canStartWave, nextWavePreview } from './state.js';
-import { drawIcon, drawEnemyShape } from './render.js';
 
 const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const button = (action, text, disabled = false) => `<button data-action="${action}" ${disabled ? 'disabled' : ''}>${esc(text)}</button>`;
 
-function iconCanvas(draw, size = 40) {
-  const c = document.createElement('canvas');
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  c.width = c.height = size * dpr;
-  c.style.width = c.style.height = `${size}px`;
-  const g = c.getContext('2d');
-  g.scale(dpr, dpr);
-  draw(g, size);
-  return c;
-}
-
-const towerIcon = (def, size = 40) => iconCanvas((g, s) => {
-  const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  grad.addColorStop(0, `${def.color}55`); grad.addColorStop(1, `${def.color}00`);
-  g.fillStyle = grad; g.fillRect(0, 0, s, s);
-  drawIcon(g, def.icon, s / 2, s / 2, s * 0.24, def.color, def.name.en);
-}, size);
-
-const enemyIcon = (def, size = 30) => iconCanvas((g, s) => {
-  drawEnemyShape(g, def, s / 2, s / 2, Math.min(s * 0.36, 6 + def.radius * 24), 0, 0.3);
-}, size);
-
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-// Human-readable stat rows for a tower level; `next` adds "a → b" upgrade previews.
-function statRows(def, level, next = false) {
-  const s = def.levels[level];
-  const n = next ? def.levels[level + 1] : null;
-  const fmt = (k, f = (v) => v) => (n && n[k] !== s[k] ? `${f(s[k])} → <em>${f(n[k])}</em>` : f(s[k]));
-  const rows = [];
-  if (s.damage != null) {
-    let v = fmt('damage');
-    if (s.bonusVs) for (const [type, m] of Object.entries(s.bonusVs)) v += ` <small>×${m} ${esc(loc(ENEMIES[type].name))}</small>`;
-    if (def.kind === 'beam') v += ` <small>${t('pierce')}</small>`;
-    rows.push([t('damage'), v]);
-  }
-  if (s.range != null) rows.push([t('range'), fmt('range')]);
-  if (s.rate != null) rows.push([t('rate'), fmt('rate', (v) => `${v}${t('perSec')}`)]);
-  if (s.shred) rows.push([t('armorStrip'), fmt('shred', (v) => `−${v}`)]);
-  if (s.slow) rows.push([t('slow'), fmt('slow', (v) => `${Math.round(v * 100)}%`)]);
-  if (s.stun) rows.push([t('stun'), `${fmt('stun', (v) => `${v}s`)} / ${fmt('pulseEvery', (v) => `${v}s`)}`]);
-  if (s.heal) rows.push([t('heal'), `+${s.heal} HP / ${fmt('healEvery', (v) => `${v}s`)}`]);
-  return rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('');
-}
-
-export function createHud(game, ui, actions) {
-  const els = {
-    credits: $('credits'), wave: $('wave'), hp: $('hp'), hpFill: $('hp-fill'),
-    towers: $('tower-list'), inspect: $('inspect'), incoming: $('incoming'), incomingTitle: $('incoming-title'),
-    start: $('start-wave'), speed: $('speed'), mute: $('mute'), lang: $('lang'), pause: $('pause-flag'),
-    tooltip: $('tooltip'), banner: $('banner'), overlay: $('overlay'), hint: $('hint'),
-  };
-  const cards = new Map();
-  let last = {};
-  let toastUntil = 0;
-
-  function buildCards() {
-    els.towers.innerHTML = '';
-    cards.clear();
-    for (const [id, def] of Object.entries(TOWERS)) {
-      const b = document.createElement('button');
-      b.className = 'card';
-      b.style.setProperty('--c', def.color);
-      b.innerHTML = `<span class="ico"></span><span class="nm">${esc(loc(def.name))}</span>
-        <span class="cost">◆ ${def.cost}</span>${def.hotkey ? `<kbd>${esc(def.hotkey)}</kbd>` : ''}`;
-      b.querySelector('.ico').append(towerIcon(def, 34));
-      b.addEventListener('click', () => actions.selectTower(id));
-      b.addEventListener('mouseenter', () => showTooltip(def, b));
-      b.addEventListener('mouseleave', hideTooltip);
-      els.towers.append(b);
-      cards.set(id, b);
-    }
-  }
-
-  function showTooltip(def, anchor) {
-    const tip = els.tooltip;
-    tip.style.setProperty('--c', def.color);
-    tip.innerHTML = `<h3>${esc(loc(def.name))}<span>◆ ${def.cost}</span></h3>
-      <p class="role">${esc(loc(def.role))}</p>
-      <p class="feature"><b>${esc(t('githubFeature'))}</b>${esc(loc(def.feature))}</p>
-      <dl>${statRows(def, 0)}</dl>`;
-    tip.classList.add('show');
-    const r = anchor.getBoundingClientRect();
-    const tw = tip.offsetWidth;
-    tip.style.left = `${Math.max(8, r.left - tw - 14)}px`;
-    tip.style.top = `${Math.min(window.innerHeight - tip.offsetHeight - 8, r.top)}px`;
-  }
-  const hideTooltip = () => els.tooltip.classList.remove('show');
-
-  function renderInspect() {
-    const tw = ui.selected;
-    if (!tw || !game.towers.includes(tw)) {
-      ui.selected = null;
-      els.inspect.hidden = true;
-      return;
-    }
-    const def = tw.def;
-    const up = upgradeCost(tw);
-    els.inspect.hidden = false;
-    els.inspect.style.setProperty('--c', def.color);
-    els.inspect.innerHTML = `<div class="head"><span class="ico"></span><div><b>${esc(loc(def.name))}</b>
-        <span class="lv">${t('level')} ${tw.level + 1}/${def.levels.length}</span></div></div>
-      <p class="feature">${esc(loc(def.feature))}</p>
-      <dl>${statRows(def, tw.level, up != null)}</dl>
-      <div class="row">
-        <button class="btn up" ${up == null || game.credits < up ? 'disabled' : ''}>${up == null ? t('maxLevel') : `${t('upgrade')} ◆ ${up}`} <kbd>U</kbd></button>
-        <button class="btn sell">${t('sell')} ◆ ${sellValue(tw)} <kbd>S</kbd></button>
-      </div>`;
-    els.inspect.querySelector('.ico').append(towerIcon(def, 34));
-    els.inspect.querySelector('.up').addEventListener('click', actions.upgrade);
-    els.inspect.querySelector('.sell').addEventListener('click', actions.sell);
-  }
-
-  function renderIncoming() {
-    const p = nextWavePreview(game);
-    if (!p) { els.incomingTitle.textContent = t('incoming'); els.incoming.innerHTML = ''; return; }
-    const n = game.waveActive ? game.wave : game.wave + 1;
-    els.incomingTitle.textContent = `${game.waveActive ? t('incoming') : t('nextWave')} · ${n} — ${loc(p.def.name)}`;
-    els.incoming.innerHTML = '';
-    for (const [type, count] of Object.entries(p.counts)) {
-      const def = ENEMIES[type];
-      const row = document.createElement('div');
-      row.className = `foe${def.boss ? ' boss' : ''}`;
-      row.style.setProperty('--c', def.color);
-      row.innerHTML = `<span class="ico"></span><span class="nm">${esc(loc(def.name))}</span><span class="ct">×${count}</span>`;
-      row.querySelector('.ico').append(enemyIcon(def));
-      els.incoming.append(row);
-    }
-  }
+export function createHud(game, ui, actions, progress) {
+  let last = '', holdsKey = '', inspectKey = '', toastUntil = 0, bannerUntil = 0;
+  const dialog = $('overlay');
+  const sandboxOptions = { seed: game.seed, intensity: 1, allArsenal: true };
 
   function applyLang() {
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    document.querySelector('#board').setAttribute('aria-label', `${t('title')}: ${t('keyboard')}`);
+    document.querySelector('.toggles').setAttribute('aria-label', t('operations'));
+    last = holdsKey = inspectKey = '';
     buildCards();
-    last = {};
-    if (els.overlay.dataset.kind) showOverlay(els.overlay.dataset.kind);
+    if (ui.menuOpen) ui.result ? showResult() : showMenu(ui.menuMode);
   }
 
-  function showOverlay(kind) {
-    const o = els.overlay;
-    if (!kind) { o.classList.remove('show'); delete o.dataset.kind; return; }
-    o.dataset.kind = kind;
-    const vars = { kills: game.stats.kills, hp: game.hp, max: game.maxHp, wave: game.wave };
-    if (kind === 'intro') {
-      const tips = t('introTips').map((tip, i) => {
-        const def = Object.values(TOWERS)[i] || Object.values(TOWERS)[0];
-        return `<li style="--c:${def.color}">${esc(tip)}</li>`;
+  function buildCards() {
+    $('tower-list').innerHTML = game.scenario.arsenal.map((type) => {
+      const def = TOWERS[type];
+      return `<button class="card" data-tower="${type}" style="--c:${def.color}" aria-pressed="false">
+        <span class="glyph" aria-hidden="true">${def.icon}</span><span>${esc(loc(def.name))}<small>${def.socket ? t('gate') : t('zone')}${def.hotkey ? ` · ${def.hotkey}` : ''}</small></span><span class="cost">${def.cost}</span></button>`;
+    }).join('');
+  }
+
+  function inspect() {
+    const tower = ui.selected;
+    const def = tower?.def || TOWERS[ui.placing];
+    const unit = game.units.find((u) => u.id === ui.unitId);
+    const key = [tower?.id, tower?.level, ui.placing, game.credits, getLang(), unit?.id, unit?.node, unit?.revision, unit?.revealed, unit?.resolved, unit?.hold?.reason, unit?.state, JSON.stringify(unit?.checks)].join(':');
+    if (key === inspectKey) return;
+    inspectKey = key;
+    const panel = $('inspect');
+    panel.hidden = !def && !unit;
+    if (def) {
+      const cost = tower ? upgradeCost(tower) : null;
+      const location = def.socket ? `${t('gate')}: ${loc(NODES[def.socket].name)}` : def.zones.map((id) => loc(ZONES.find((z) => z.id === id).name)).join(', ');
+      panel.innerHTML = `<h3>${esc(loc(def.name))}</h3><span class="chip">${esc(location)}</span><p>${esc(loc(def.role))}</p>
+        <details open><summary>${t('feature')}</summary><p class="feature">${esc(loc(def.feature))}<small>${t('limits')}</small></p></details>
+        ${tower ? `<p>${t(def.socket ? 'gateUpgrade' : 'zoneUpgrade')}</p><div class="row">${button('upgrade', cost === null ? t('maxLevel') : `${t('upgrade')} · ${cost}`, cost === null || cost > game.credits)}${button('sell', `${t('sell')} · ${sellValue(tower)}`)}</div>` : ''}`;
+    } else if (unit) {
+      const name = unit.resolved ? t('cleared') : unit.revealed ? loc(THREATS[unit.threat]?.name) : t('healthy');
+      const evidence = [['secrets', 'secretCheck'], ['code', 'sourceCheck'], ['dependencies', 'dependencyCheck']].map(([id, label]) => {
+        const check = unit.checks[id];
+        const result = !check || check.revision !== unit.revision ? 'pending' : check.passed ? 'passed' : 'failed';
+        return `<span class="chip">${t(label)}: ${t(result)}</span>`;
       }).join('');
-      o.innerHTML = `<div class="panel intro"><div class="kicker">GitHub Advanced Security · Tower Defense</div>
-        <h2 class="title glitch" data-text="${esc(t('introTitle'))}">${esc(t('introTitle'))}</h2>
-        <p>${t('introBody')}</p><ul class="tips">${tips}</ul>
-        <button class="btn primary" id="begin">${esc(t('deploy'))} ▸</button></div>`;
-      o.querySelector('#begin').addEventListener('click', actions.begin);
-    } else {
-      const won = kind === 'win';
-      o.innerHTML = `<div class="panel ${kind}"><div class="kicker">${won ? 'ALL CHECKS PASSED' : 'SECURITY INCIDENT'}</div>
-        <h2 class="title">${esc(t(won ? 'winTitle' : 'loseTitle'))}</h2>
-        <p>${esc(t(won ? 'winBody' : 'loseBody', vars))}</p>
-        <button class="btn primary" id="restart">${esc(t('restart'))} ↻</button></div>`;
-      o.querySelector('#restart').addEventListener('click', actions.restart);
+      panel.innerHTML = `<h3>${esc(unit.label)} · ${esc(name)}</h3>
+        <p>${t('origin')}: ${esc(loc(NODES[unit.route[0]].name))}<br>${t('checkpoint')}: ${esc(loc(NODES[unit.node].name))}<br>${t('revision')}: ${unit.revision}</p>
+        <p>${esc(unit.hold ? t(unit.hold.reason) : t('moving'))}</p><h4>${t('evidence')}</h4><div class="incoming">${evidence}</div>`;
     }
-    o.classList.add('show');
   }
 
-  function banner(title, sub = '', cls = '') {
-    const b = els.banner;
-    b.className = '';
-    b.innerHTML = `<div class="b-title">${esc(title)}</div>${sub ? `<div class="b-sub">${esc(sub)}</div>` : ''}`;
-    void b.offsetWidth; // restart CSS animation
-    b.className = `show ${cls}`;
-  }
-
-  function toast(msg) {
-    els.hint.textContent = msg;
-    els.hint.classList.add('error');
-    toastUntil = performance.now() + 1400;
-  }
-
-  function hintText() {
-    if (ui.placing) return t('hintPlacing', { name: loc(TOWERS[ui.placing].name) });
-    if (ui.selected) return t('hintSelected');
-    return t('hintIdle', { n: Object.keys(TOWERS).length });
-  }
-
-  // Called every frame; only touches the DOM when something changed.
   function sync() {
-    const s = {
-      credits: game.credits, wave: game.wave, hp: game.hp, active: game.waveActive, status: game.status,
-      placing: ui.placing, speed: ui.speed, paused: ui.paused, sel: ui.selected?.id, lvl: ui.selected?.level,
-      towers: game.towers.length, hint: hintText(),
-    };
-    const ch = (k) => s[k] !== last[k];
-    if (ch('credits')) {
-      els.credits.textContent = s.credits;
-      els.credits.parentElement.classList.remove('pulse'); void els.credits.offsetWidth; els.credits.parentElement.classList.add('pulse');
-    }
-    if (ch('wave')) els.wave.textContent = `${s.wave}/${WAVES.length}`;
-    if (ch('hp')) {
-      els.hp.textContent = `${s.hp}/${game.maxHp}`;
-      els.hpFill.style.transform = `scaleX(${s.hp / game.maxHp})`;
-      els.hpFill.dataset.level = s.hp / game.maxHp > 0.5 ? 'ok' : s.hp / game.maxHp > 0.25 ? 'warn' : 'crit';
-    }
-    if (ch('credits') || ch('placing')) {
-      for (const [id, b] of cards) {
-        b.classList.toggle('poor', game.credits < TOWERS[id].cost);
-        b.classList.toggle('active', ui.placing === id);
+    const active = game.units.filter((u) => ['moving', 'held'].includes(u.state));
+    const exposures = [...game.exposures.values()].filter((e) => !e.revoked && e.unit.revealed).length;
+    const key = [game.credits, game.hp, game.wave, game.waveActive, game.status, game.stats.delivered, game.stats.stopped, ui.paused, ui.speed, ui.muted, ui.reduced, ui.placing, ui.selected?.id, getLang(), game.debt, game.updatePending, exposures, active.length].join(':');
+    if (last !== key) {
+      $('credits').textContent = game.credits;
+      $('hp').textContent = `${game.hp}/${game.maxHp}`;
+      $('shipped').textContent = `${game.stats.delivered}/${game.scenario.quota}`;
+      $('wave').textContent = `${t('assault')} ${game.wave}/${game.scenario.waves.length}`;
+      $('mission-number').textContent = `${game.sandbox ? t('sandbox') : t('campaign')} / ${String(SCENARIOS.findIndex((s) => s.id === game.scenario.id) + 1).padStart(2, '0')}`;
+      $('mission-name').textContent = loc(game.scenario.name);
+      $('objective').textContent = t('objectives', { quota: game.scenario.quota });
+      $('mission-hint').textContent = loc(game.scenario.hint);
+      $('start-wave').disabled = !canStartWave(game) || ui.menuOpen;
+      $('start-wave').textContent = t(game.waveActive ? 'waveRunning' : game.wave >= game.scenario.waves.length ? 'allWavesDone' : 'startWave');
+      $('pause').textContent = t(ui.paused ? 'resume' : 'pause');
+      $('pause').setAttribute('aria-pressed', String(ui.paused));
+      $('speed').textContent = `${ui.speed}x`;
+      $('mute').setAttribute('aria-pressed', String(!ui.muted));
+      $('reduced').checked = ui.reduced;
+      $('rotate').textContent = `${t('rotate')} (${exposures})`;
+      $('rotate').disabled = exposures === 0;
+      $('advisory').textContent = game.debt ? `${t('advisory')} — ${t(game.updatePending ? 'patchPending' : 'buildDependabot')}` : '';
+      for (const card of $('tower-list').children) {
+        const type = card.dataset.tower;
+        card.classList.toggle('active', type === ui.placing);
+        card.classList.toggle('poor', TOWERS[type].cost > game.credits);
+        card.setAttribute('aria-pressed', String(type === ui.placing));
       }
+      const preview = nextWavePreview(game);
+      if (preview) {
+        const counts = {};
+        for (const type of preview.threats) if (type) counts[type] = (counts[type] || 0) + 1;
+        $('incoming').innerHTML = `<p>${esc(loc(preview.name))}</p><div class="incoming">${Object.entries(counts).map(([type, count]) => `<span class="chip">${esc(loc(THREATS[type].name))} ×${count}</span>`).join('')}</div>`;
+      } else $('incoming').textContent = t('allWavesDone');
+      last = key;
     }
-    if (ch('wave') || ch('active') || ch('status')) {
-      const can = canStartWave(game);
-      els.start.disabled = !can;
-      els.start.querySelector('span').textContent = game.waveActive ? t('waveRunning')
-        : game.wave >= WAVES.length ? t('allWavesDone') : `${t('startWave')} ${game.wave + 1}`;
-      els.start.classList.toggle('ready', can);
-      renderIncoming();
+    const held = active.filter((u) => u.state === 'held');
+    const nextHoldsKey = held.map((u) => `${u.id}:${u.hold?.reason}:${!!u.repair}`).join('|') + `:${getLang()}:${game.credits >= 8}`;
+    if (nextHoldsKey !== holdsKey) {
+      const focused = document.activeElement?.dataset;
+      $('holds').innerHTML = held.length ? held.map((u) => {
+        const repairable = ['sourceFlaw', 'vulnerableDependency', 'stagingFailed'].includes(u.hold?.reason) && !u.repair;
+        return `<div class="hold"><div><b>${esc(u.label)}</b><span>${esc(t(u.hold.reason))}</span></div><div class="row">
+          ${repairable ? `<button data-repair="${u.id}" ${game.credits < 8 ? 'disabled' : ''}>${t('repair')}</button>` : ''}
+          <button data-reject="${u.id}">${t('reject')}</button></div></div>`;
+      }).join('') : `<span class="empty">${t('noHolds')}</span>`;
+      if (focused?.repair || focused?.reject) {
+        const attr = focused.repair ? 'repair' : 'reject', value = focused[attr];
+        $('holds').querySelector(`[data-${attr}="${value}"]`)?.focus();
+      }
+      holdsKey = nextHoldsKey;
     }
-    if (ch('sel') || ch('lvl') || ch('credits') || ch('towers')) renderInspect();
-    if (ch('speed')) els.speed.textContent = `${s.speed}×`;
-    if (ch('paused')) els.pause.hidden = !s.paused;
-    if (performance.now() > toastUntil && (ch('hint') || els.hint.classList.contains('error'))) {
-      els.hint.classList.remove('error');
-      els.hint.textContent = s.hint;
+    inspect();
+    if (performance.now() > toastUntil) {
+      $('hint').textContent = t('hint');
+      $('hint').style.color = '';
     }
-    last = s;
+    if (performance.now() > bannerUntil && $('banner').textContent) {
+      $('banner').textContent = '';
+      $('banner').classList.remove('show');
+    }
   }
 
-  function syncToggles(muted) {
-    els.mute.classList.toggle('off', muted);
-    els.mute.setAttribute('aria-pressed', String(!muted));
+  function showMenu(mode = false) {
+    ui.menuMode = !!mode; ui.menuOpen = true; ui.result = false;
+    const sandbox = !!mode;
+    dialog.innerHTML = `<div class="dialog-top"><span class="eyebrow">${t('title')}</span><div class="row">
+      <button data-mode="campaign" aria-pressed="${!sandbox}">${t('campaign')}</button><button data-mode="sandbox" aria-pressed="${sandbox}">${t('sandbox')}</button>
+      <button data-resume>${t('resume')}</button></div></div>
+      <h2 id="dialog-title">${t('choose')}</h2><p>${t(sandbox ? 'sandboxIntro' : 'intro')}</p>
+      ${sandbox ? `<div class="sandbox-options"><label>${t('seed')}<input id="seed" type="number" min="0" max="4294967295" step="1" required value="${sandboxOptions.seed}"></label>
+      <label>${t('intensity')}<select id="intensity"><option value="1">${t('standard')}</option><option value="1.5" ${sandboxOptions.intensity === 1.5 ? 'selected' : ''}>${t('busy')}</option></select></label>
+      <label><input id="all-arsenal" type="checkbox" ${sandboxOptions.allArsenal ? 'checked' : ''}>${t('allArsenal')}</label></div>` : ''}
+      <div class="mission-grid">${SCENARIOS.map((s, i) => {
+        const done = progress.completed[s.id], locked = !sandbox && i > 0 && !progress.completed[SCENARIOS[i - 1].id];
+        return `<button class="mission-card ${done ? 'done' : ''}" data-mission="${s.id}" ${locked ? 'disabled' : ''}>
+          <span class="number">${String(i + 1).padStart(2, '0')} / ${done ? `${t('complete')} · ${done}/20` : locked ? t('locked') : `${t('play')} →`}</span>
+          <b>${esc(loc(s.name))}</b><p>${esc(loc(s.brief))}</p></button>`;
+      }).join('')}</div><p class="empty">${t('abstract')}</p>`;
+    if (!dialog.open) dialog.showModal();
+    last = '';
   }
 
-  els.start.addEventListener('click', actions.startWave);
-  els.speed.addEventListener('click', actions.toggleSpeed);
-  els.mute.addEventListener('click', actions.toggleMute);
-  els.lang.addEventListener('click', actions.toggleLang);
+  function closeDialog() {
+    dialog.close(); ui.menuOpen = false; ui.result = false; last = '';
+    $('board').focus();
+  }
+
+  function showResult() {
+    ui.menuOpen = true; ui.result = true;
+    const won = game.status === 'won', index = SCENARIOS.findIndex((s) => s.id === game.scenario.id);
+    const relevant = game.history.filter((e) => ['deployed', 'incident', 'rejected', 'patchApplied', 'detected', 'held', 'artifactVerified', 'credentialRevoked', 'advisoryResolved'].includes(e.type)).slice(-45);
+    const reason = game.history.at(-1)?.reason;
+    dialog.innerHTML = `<span class="eyebrow">${esc(loc(game.scenario.name))}</span><h2 id="dialog-title">${t(won ? 'victory' : 'defeat')}</h2><p>${t(reason)}</p>
+      <div class="result-stats"><span>${game.stats.delivered}/${game.scenario.quota}</span><span>${game.stats.stopped}</span><span>${game.stats.incidents}</span></div><p>${t('result')}</p>
+      <div class="row">${button('restart', t('restart'))}${won && !game.sandbox && index < SCENARIOS.length - 1 ? button('next', t('next')) : ''}${button('menu', t('menu'))}</div>
+      <h3>${t('timeline')}</h3><ol class="timeline">${relevant.map((e) => `<li class="${e.type}"><time>${Math.floor(e.time)}s</time><span>${esc(e.release || '')} ${t(e.type)}${e.reason ? ` · ${esc(TOWERS[e.reason] ? loc(TOWERS[e.reason].name) : t(e.reason))}` : ''}</span></li>`).join('')}</ol>
+      <p class="empty">${t('abstract')}</p>`;
+    if (!dialog.open) dialog.showModal();
+  }
+
+  dialog.addEventListener('click', (ev) => {
+    const target = ev.target.closest('button');
+    if (!target) return;
+    if (target.dataset.mode) return showMenu(target.dataset.mode === 'sandbox');
+    if (target.hasAttribute('data-resume')) return closeDialog();
+    if (target.dataset.mission) {
+      const seed = dialog.querySelector('#seed');
+      if (seed && !seed.reportValidity()) return;
+      if (seed) {
+        sandboxOptions.seed = Number(seed.value);
+        sandboxOptions.intensity = Number(dialog.querySelector('#intensity').value);
+        sandboxOptions.allArsenal = dialog.querySelector('#all-arsenal').checked;
+      }
+      const options = ui.menuMode
+        ? { sandbox: true, ...sandboxOptions }
+        : { sandbox: false, seed: 42, intensity: 1, allArsenal: false };
+      actions.launch(target.dataset.mission, options);
+      closeDialog();
+    }
+    if (target.dataset.action === 'restart') { actions.restart(); closeDialog(); }
+    if (target.dataset.action === 'next') { actions.next(); closeDialog(); }
+    if (target.dataset.action === 'menu') showMenu(false);
+  });
+  dialog.addEventListener('cancel', (ev) => { ev.preventDefault(); closeDialog(); });
+  $('tower-list').addEventListener('click', (ev) => {
+    const type = ev.target.closest('[data-tower]')?.dataset.tower;
+    if (type) actions.selectTower(type);
+  });
+  $('inspect').addEventListener('click', (ev) => {
+    const action = ev.target.closest('[data-action]')?.dataset.action;
+    if (action) actions[action]();
+  });
+  $('holds').addEventListener('click', (ev) => {
+    const target = ev.target.closest('button');
+    if (target?.dataset.repair) actions.rework(Number(target.dataset.repair));
+    if (target?.dataset.reject) actions.reject(Number(target.dataset.reject));
+  });
+  $('start-wave').addEventListener('click', actions.startWave);
+  $('mission-menu').addEventListener('click', () => showMenu(false));
+  $('rotate').addEventListener('click', actions.rotate);
+  $('pause').addEventListener('click', actions.togglePause);
+  $('speed').addEventListener('click', actions.toggleSpeed);
+  $('mute').addEventListener('click', actions.toggleMute);
+  $('lang').addEventListener('click', actions.toggleLang);
+  $('reduced').addEventListener('change', (ev) => actions.toggleReduced(ev.target.checked));
   onLangChange(applyLang);
   applyLang();
-
-  return { sync, showOverlay, banner, toast, syncToggles, refresh: () => { last = {}; } };
+  return {
+    sync, showMenu, showResult, closeDialog,
+    refresh() { last = holdsKey = inspectKey = ''; buildCards(); },
+    toast(message) { $('hint').textContent = message; $('hint').style.color = '#ffbd55'; toastUntil = performance.now() + 3500; },
+    banner(message) {
+      const el = $('banner');
+      el.classList.remove('show');
+      void el.offsetWidth;
+      el.textContent = message;
+      el.classList.add('show');
+      bannerUntil = performance.now() + 2400;
+    },
+    boardStatus(message) { $('board-status').textContent = message; },
+  };
 }

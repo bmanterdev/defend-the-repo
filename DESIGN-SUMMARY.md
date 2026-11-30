@@ -1,227 +1,189 @@
-# Defend the Repo: Design Summary (rebuild spec)
+# Defend the System: implementation design
 
-This is the minimum spec Copilot needs to rebuild the game from scratch. Every number here
-matches the reference prototype's `js/config.js`.
+## Intent
 
-## 1. Concept
+The player secures a software-delivery platform while keeping releases flowing. Friendly convoys
+and threats share an authored SDLC network, extending the original Internet-to-main tower-defence
+prototype. Learning happens through visible cause and effect, not quizzes or required lessons.
 
-A browser tower-defense game. Attacks stream from the **Internet** gate along a fixed path
-toward the **`main` vault**. The player places **GitHub security features as towers** beside
-the path. Each tower and enemy maps to a real security concept, so the game also works as a
-GitHub Advanced Security story.
+Keep the neon procedural presentation, pause/speed controls, affordable upgrades, event-driven
+feedback, EN/JA UI, static deployment, and DOM-free simulation. No framework, backend, live cloud
+access, account, or external runtime dependency is required.
 
-**Tech constraints**
-- Static site: `index.html`, ES modules and Canvas 2D.
-- No backend, build step, framework or CDN.
-- Must run with `python3 -m http.server` and deploy as-is to GitHub Pages.
-- All art is procedural (shapes, glow, particles) in a dark neon style. `assets/sprites/` is
-  an optional hook for PNGs.
-- All tuning lives in one file, `js/config.js`. **Adding a tower is a one-entry change.**
+## Rules and economy
 
-## 2. Rules
+| Rule | Current implementation |
+| --- | --- |
+| Board | 24 x 14 tiles, Canvas 2D; narrow viewports scroll the board |
+| Integrity | 20; compromised releases, exposed credentials and unpatched dependency debt cause damage |
+| Mission | Finite manually launched assault batches with friendly and compromised release opportunities |
+| Victory | All assaults settled, shipping quota met, integrity positive, no unresolved exposure/dependency debt |
+| Holds | Explicit reason and repair/control/reject choices; holding forever is not victory |
+| Income | 28 per clean deployment, 5 once per resolved issue, 25 per cleared assault |
+| Rework | 8 credits; patch, invalidate evidence, review and check again |
+| Upgrades | One per defence, costing 65% of base price rounded up; more range or gate throughput |
+| Sell | 70% of total spent, rounded down |
+| Timing | Browser fixed 1/60 second loop; simulation bounds larger calls to at most 1/30 second substeps |
+| Difficulty | Authored mixed origins, matching controls, queue/repair decisions and optional dense sandbox traffic |
 
-| Rule | Value |
-|---|---|
-| Grid | 20 × 12 tiles, 48 px each (canvas 960 × 576, scaled to fit) |
-| Path waypoints (col,row) | (-1,2) → (3,2) → (3,9) → (8,9) → (8,2) → (13,2) → (13,9) → (17,9) → (17,5) → (18,5) = vault |
-| Base HP / starting credits | 20 / 300 |
-| Waves | 10, started manually with the **Start Wave** button or Space |
-| Build | Any in-bounds tile that isn't path or occupied. One tower per tile |
-| Upgrade | Each tower has 2 levels (one upgrade) |
-| Sell | Refunds 70% of the total spent |
-| Income | Kill reward per enemy, plus a wave-clear bonus |
-| Armor | `dealt = max(dmg − armor, dmg × 0.2)` |
-| Targeting | "First": the enemy furthest along the path within range |
-| Leak | An enemy reaching the vault subtracts its `damage` from base HP |
-| Lose | HP ≤ 0 |
-| Win | Wave 10 cleared |
-| Speed | 1x / 2x toggle, plus pause. Fixed 1/60 s simulation step × speed |
+Release quotas require healthy shipments, not kills. Pure attackers do not become shipping points
+when rejected. Issue IDs prevent repeat remediation income. Failed or rejected convoys consume a
+finite opportunity. The player can reject a permanently held shipment and retry the mission rather
+than face an invisible deadlock.
 
-## 3. Towers
+## Routes and stage transitions
 
-Ranges are in tiles and rates are shots per second. Level 2 values are after the upgrade.
+`js/scenarios.js` defines nodes and route IDs:
 
-| Tower (hotkey) | `kind` | Cost | Lv1 | Upgrade → Lv2 | GitHub feature (tooltip line) |
-|---|---|---|---|---|---|
-| Secret Scanning (1) | hitscan | 55 | range 2.5, rate 1.6, dmg 9, ×3 vs Leaked Secret | 75 → range 2.9, rate 2.2, dmg 17 | Detects leaked credentials and blocks them at push time with push protection. |
-| Dependabot (2) | projectile | 85 | range 2.7, rate 0.75, dmg 26, shred 3, speed 7 | 95 → range 3.0, rate 0.95, dmg 48, shred 5 | Finds vulnerable dependencies and opens PRs to update them. |
-| CodeQL (3) | beam | 130 | range 4.3, rate 0.45, dmg 48, width 0.4 | 140 → range 5.0, rate 0.6, dmg 85, width 0.5 | Semantic analysis that queries code like data to find vulnerabilities. |
-| Branch Protection (4) | aura | 70 | range 1.6, slow 40%, stun 0.7 s every 4 s | 80 → range 1.9, slow 55%, stun 1.0 s every 3 s | Rulesets require reviews and passing checks before merging to main. |
-| Copilot Autofix (5) | support | 120 | +1 base HP every 13 s (during waves) | 110 → every 7 s | AI-generated fixes for code scanning alerts, suggested in the PR. |
+- `developer`: workstation -> push -> branch -> PR -> merge -> main -> build -> artifact ->
+  verification -> staging -> deployment -> production.
+- `dependency`: registry -> PR -> normal release path.
+- `fork`: contributor -> PR -> normal release path.
+- `direct`: branch attempts merge without a PR, testing the merge rule.
+- `download`: registry -> build -> normal artifact/deployment path.
+- `impostor`: artifact registry -> consumer verification -> deployment.
+- `unapproved`: staging -> deployment boundary -> production.
 
-**Behaviour by `kind`** (implemented once in `towers.js`)
+Routes share edge geometry. `buildMap()` constructs polylines and reserves route/node tiles.
+Entities track an edge index and local distance, not incomparable global path progress.
+Every boundary is processed even when one update crosses multiple edges. No shortest-path engine,
+general workflow editor, or freeform attacker routing is involved.
 
-| `kind` | Behaviour |
-|---|---|
-| `hitscan` | Instant damage to the target. |
-| `projectile` | Homing bolt that retargets if its target dies. On impact it permanently reduces armor by `shred`. |
-| `beam` | A line of length `range` toward the target that damages **every** enemy within `width/2`. |
-| `aura` | Constant slow on enemies in range. Every `pulseEvery` seconds it stuns them. The boss is immune to stun and takes half the slow. |
-| `support` | Heals the base on a timer while a wave is active. |
+`traffic.js` owns checkpoint semantics:
 
-Each tower entry has these fields: `name{en,ja}`, `feature{en,ja}`, `role{en,ja}`, `kind`,
-`icon`, `color`, `hotkey`, `cost` and `levels[2]` (level 2 also has `upgradeCost`).
+1. A recognised secret at a protected push is held, removed by the developer, and retried.
+2. A secret entering branch history creates an exposure independent of its carrier's later fate.
+   Repository sensors reveal it; rotation/revocation is a separate operation.
+3. PR/merge scanners produce revision-bound code/dependency checks, including successful scans
+   for healthy changes. Detection without an enforcing gate does not block a release.
+4. Rulesets require PR review and the checks configured for the mission; direct pushes are denied.
+   Review/check timers are automatic rather than player chores.
+5. Eligible CodeQL findings can receive an Autofix suggestion. Manual-only flaws and known
+   dependency versions need explicit rework. Patches invalidate checks, review and artifact evidence.
+6. Release builds apply relevant build controls, produce a revision-specific artifact digest,
+   and optionally bind source/workflow provenance to it.
+7. Consumer verification rejects absent, foreign or mismatched provenance. Valid provenance
+   cannot compensate for vulnerable source.
+8. Staging runs a bounded authored health test. It is not a universal vulnerability detector.
+9. Environment rules enforce approved release refs and deployment review; OIDC models denial of
+   a credential-raider identity without providing stored long-lived keys.
+10. A clean deployment funds future defence. An unresolved threat creates an incident instead.
 
-## 4. Enemies
+Staging rework returns the convoy to PR and produces a new build, rather than magically modifying
+a production artifact. Advisory-driven Dependabot updates also use PR/build/deployment; creating
+an update PR alone does not clear dependency debt. Rejecting that PR permits another attempt.
 
-`radius` is in tiles. HP is multiplied by the wave's `hpMult`, except for the boss.
+## Defences and placement
 
-| Enemy | HP | Speed | Armor | Reward | Leak dmg | Special |
-|---|---|---|---|---|---|---|
-| Leaked Secret | 26 | 2.3 | 0 | 4 | 1 | Fast, fragile |
-| Vulnerable Dependency | 150 | 0.75 | 6 | 11 | 2 | Armored tank (counter: Dependabot shred) |
-| Supply-chain Trojan | 100 | 1.0 | 2 | 8 | 2 | On death, splits into 3 Malicious Payloads |
-| Malicious Payload | 20 | 1.7 | 0 | 2 | 1 | Spawned by Trojan |
-| Token Thief | 62 | 1.15 | 0 | 8 | 2 | Every 3.2 s, jumps 2.2 tiles ahead along the path |
-| **Zero-day** (boss) | 8000 | 0.42 | 5 | 0 | 20 (instant loss) | Every 7 s an EMP disables towers within 2.4 tiles for 2.5 s |
+Data lives in `TOWERS`. UI, scripted players and simulation use the same placement rules.
 
-## 5. Waves
+| Defence | Placement | Role |
+| --- | --- | --- |
+| Push Protection | Push socket | Pre-repository secret prevention |
+| Secret Scanning | Repository zone, within sensor range of branch/PR/main | Reveals exposed credentials |
+| CodeQL | Repository zone, within PR/merge range | Revision-bound source checks |
+| Copilot Autofix | Repository zone, within PR/merge range | Eligible code-patch suggestions |
+| Rulesets | Merge socket | PR/review/required-check enforcement |
+| Dependency Review | Repository zone, within PR/merge range | Known vulnerability checks on dependency changes |
+| Dependabot | Repository zone, within PR range | Update PR for advisory-driven existing dependency debt |
+| Least Privilege | Build zone, within build range | Contains runner-hijack scenario powers |
+| Pinned Actions | Build zone, within build range | Resists mutable-action substitution |
+| Artifact Attestations | Build zone, within build range | Generates digest-bound provenance |
+| Provenance Verification | Verification socket | Enforces trusted digest/source/workflow evidence |
+| OIDC | Delivery zone, within deployment range | Restrictive short-lived cloud identity |
+| Environments | Deployment socket | Ref and deployment-approval policy |
 
-Each group is `count × enemy`, with `gap` seconds between spawns, starting `delay` seconds
-into the wave.
+Gate sockets are reserved even when empty. Ordinary towers cannot occupy routes or nodes.
+Selecting a defence highlights valid tiles/sockets. Inspectors explain behaviour, real feature
+mapping, and availability limits. Invalid placement leaves credits untouched and explains why.
+Spatial range never allows a source scanner to become a production firewall.
 
-| # | Name | hpMult | Bonus | Groups |
-|---|---|---|---|---|
-| 1 | Recon | 1.0 | 30 | 10 leak @0.9 |
-| 2 | Credential Stuffing | 1.1 | 35 | 14 leak @0.6; 3 thief @2 (+5 s) |
-| 3 | Outdated Packages | 1.4 | 40 | 4 vuln @2.5; 10 leak @0.7 (+3 s) |
-| 4 | Supply Chain Attack | 1.7 | 45 | 5 trojan @2.5; 8 leak @0.6 (+6 s) |
-| 5 | Token Heist | 2.25 | 50 | 10 thief @1.2; 3 vuln @2.5 (+4 s) |
-| 6 | Dependency Hell | 2.8 | 55 | 8 vuln @1.6; 4 trojan @2.5 (+5 s) |
-| 7 | Combined Assault | 3.4 | 60 | 20 leak @0.35; 6 thief @1.4 (+3 s); 4 trojan @2.2 (+8 s) |
-| 8 | Armored Advance | 4.1 | 70 | 12 vuln @1.2; 8 thief @1.2 (+6 s) |
-| 9 | Swarm | 4.9 | 80 | 10 trojan @1.2; 25 leak @0.3 (+4 s); 8 thief @1 (+10 s) |
-| 10 | Zero-day | 5.2 | 0 | 6 vuln @1.5; 20 leak @0.4 (+3 s); **1 zeroday** (+8 s); 6 thief @1.5 (+12 s) |
+## State and event contracts
 
-**Balance target:** a decent player wins, but waves 8–10 can kill a sloppy build. Measured
-with the headless simulator over 20 runs per strategy:
+`createGame({scenarioId, seed, sandbox, intensity, allArsenal})` validates the scenario and seed.
+`resetGame` preserves event listeners but recreates map, queues, evidence, IDs, issue rewards,
+random generator, debt, and history. UI reset clears selections and modal-delayed work is avoided.
 
-- A decent mixed build wins 95–100% of runs.
-- A casual build wins about 30%.
-- Cheapest-tower spam dies on wave 8.
-- Random placement dies on waves 2–8.
-
-## 6. Look, feel and UI
-
-- **Style.** A dark "SOC war-room" look:
-  - Background `#05070d` with a faint grid and drifting code/CVE text.
-  - The path is a glowing cyan circuit trace. Each tower and enemy has its own neon colour.
-  - The vault is a pulsing hex labelled `main`.
-- **Juice:**
-  - Particles on hit and kill, plus floating damage numbers.
-  - Screen shake when the base is hit.
-  - Visible beam, bolt and pulse rings for each attack.
-  - A blink trail for Token Thief, an EMP shockwave for the boss, and a heal pulse for Autofix.
-- **HUD:**
-  - Top bar: credits, wave `n/10` and the base HP bar, plus speed, mute and language toggles.
-  - Sidebar: tower cards with icon, cost and hotkey (greyed out when unaffordable).
-  - Inspector for the selected tower: stats, upgrade and sell.
-  - "Incoming" preview of the next wave's enemies, and a big **Start Wave** button.
-  - Wave banners. Intro, win and lose overlays with **Restart**.
-- **Tooltip** on each tower card: name, role line, the **GitHub feature line** and stats.
-- **Placement:** a ghost tower with its range ring, green on valid tiles and red on invalid ones.
-- **i18n:** EN/JA toggle for all UI text, saved to localStorage. Config strings are `{en, ja}`.
-- **Audio:** procedural Web Audio with no files:
-  - Per-tower fire sounds, kill and leak sounds, and wave stings.
-  - A low adaptive drone that intensifies with the number of enemies.
-  - A mute button.
-
-## 7. Module breakdown and contracts
-
-The **logic modules have no DOM**. Communication goes logic → presentation through an event
-bus. The presentation modules only read `game`.
-
-| Module | Responsibility | Key exports |
-|---|---|---|
-| `config.js` | All data in §2–§5 | `GRID, PATH, ECONOMY, TOWERS, ENEMIES, WAVES` |
-| `events.js` | Event bus stored on `game.listeners` | `on(game,type,fn)`, `emit(game,type,data)` |
-| `map.js` | Path polyline in tile units, build rules | `buildPath()`, `pointAt(path, dist)→{x,y,angle}`, `canBuild(game,c,r)`, `isPathTile` |
-| `state.js` | Game object, waves, fixed-step tick | `createGame()`, `resetGame(game)`, `startWave(game)`, `update(game, dt)`, `nextWavePreview(game)` |
-| `enemies.js` | Spawn, move, abilities, damage/armor, leaks | `spawnEnemy`, `damageEnemy`, `updateEnemies` |
-| `towers.js` | Place, upgrade, sell; `BEHAVIOURS[kind]` | `placeTower`, `upgradeTower`, `sellTower`, `towerAt`, `updateTowers`, `updateProjectiles` |
-| `render.js` | Canvas drawing of all world objects | `createRenderer(canvas, game, fx, ui)→{draw, resize, tileFromEvent}`, `drawIcon`, `drawEnemyShape` |
-| `effects.js` | Particles, floaters, shake; subscribes to events | `createEffects(game)→fx{particles, lines, rings, texts, shake, update(dt)}` (render draws it) |
-| `hud.js` | DOM HUD, cards, tooltip, inspector, overlays | `createHud(game, ui, actions)→{sync, banner, toast, showOverlay}` |
-| `i18n.js` | Strings and language switch | `t(key, vars)`, `loc({en,ja})`, `setLang`, `onLangChange` |
-| `audio.js` | Procedural SFX and music | `createAudio()→{play(name), unlock(), toggleMute(), isMuted(), setIntensity(v)}` |
-| `main.js` | Boot, input, actions, rAF loop | — |
-
-**`game` state shape**
+Key state:
 
 ```js
 {
-  status: 'ready' | 'playing' | 'won' | 'lost',
-  credits, hp, maxHp,
-  wave, waveActive, waveTime,
-  time, enemies[], towers[], projectiles[], spawnQueue[],
-  occupied: Map, path, stats: { kills, leaks, spent },
+  scenario, seed, random, map, status, time, wave, waveActive, waveTime,
+  credits, hp, maxHp, units, towers, occupied, spawnQueue,
+  history, exposures, rewarded, debt, debtTimer, updatePending,
+  stats: { delivered, stopped, rejected, incidents, spent }
 }
 ```
 
-- **Enemy objects:** `{type, def, hp, maxHp, armor, speed, dist, x, y, slow, stunUntil, alive}`.
-- **Tower objects:** `{type, def, level, col, row, x, y, cooldown, timer, disabledUntil, spent, angle}`.
+Transport fields include `id`, release `label`, `kind`, route/edge position, `issueId`, threat,
+revealed/resolved state, revision, review/check evidence, repair work, digest/attestation,
+hold reason, and update lineage. Hidden flaws do not have a red silhouette or threat-name inspector
+before detection. A package convoy represents the consuming release, not an independent deployable.
 
-**Update order per tick:** spawn due enemies → `updateTowers` → `updateEnemies` (move, blink,
-EMP, leak) → `updateProjectiles` → check for wave cleared (bonus) and win.
+History entries are immutable scalar snapshots with simulation time, event type, carrier/release,
+threat, checkpoint and reason. Later repair cannot rewrite previous incidents.
 
-**Events:** `reset`, `waveStart{wave,def}`, `waveCleared{wave,bonus}`, `spawn`,
-`hit{enemy,amount}`, `kill{enemy}`, `bossDown`, `baseHit{amount}`, `gameOver{won}`,
-`place`, `upgrade`, `sell`, `fire{tower,kind,…}`, `impact`, `heal`, `blink{from,to}`, `emp`.
+Important events: `detected`, `held`, `patchSuggested`, `patchApplied`, `reviewed`, `rejected`,
+`credentialRevoked`, `artifactBuilt`, `artifactVerified`, `stagingTested`,
+`deploymentApproved`, `deployed`, `incident`, `updatePR`, `advisoryResolved`, `gameOver`.
+Presentation receives separate `fire`, `place`, `upgrade`, `sell`, `baseHit` and feedback events.
 
-## 8. Parallel work packages
+The renderer recomputes the small authored board each frame instead of caching one mission's
+background. Scenario changes therefore cannot retain stale paths. Simulation uses a seeded RNG;
+audio and presentation variation never affect outcomes.
 
-Build **WP-A first**: about 5 minutes, it fixes the contracts. B–E then run in parallel
-against those contracts, and each package owns its own files, so there are no merge conflicts.
+## Campaign, sandbox and persistence
 
-| WP | Files | Delivers | Depends on |
-|---|---|---|---|
-| **A: Core and data** | `config.js`, `events.js`, `map.js`, `state.js`, `index.html` skeleton | All §2–§5 data, the event bus, the path math, the wave/tick loop and DOM element IDs | — |
-| **B: Combat logic** | `enemies.js`, `towers.js` | Movement, split/blink/EMP, armor, 5 tower kinds, place/upgrade/sell | A |
-| **C: Rendering and FX** | `render.js`, `effects.js` | Board, path, vault, towers, enemies, attacks, particles, placement ghost | A (reads state, listens to events) |
-| **D: HUD and UI** | `hud.js`, `i18n.js`, `css/style.css`, `main.js` | Top bar, cards from `TOWERS`, tooltip, inspector, overlays, input, loop | A |
-| **E: Audio and QA** | `audio.js`, `tools/simulate.mjs`, `tools/smoke_test.py` | SFX and music on events; headless balance sim; browser smoke test | A, then B for the sim |
+Six missions progressively introduce credentials, merge/source controls, dependencies, build
+trust, delivery identity and an integrated siege. Each retains the developer-to-production spine.
+Sandbox exposes all maps without campaign unlocks and offers seed, standard/busy traffic, optional
+full arsenal and an extra 150 engineering credits.
 
-## 9. Acceptance criteria
+`progress.js` stores a versioned local record of completed campaign missions/best integrity,
+language, mute and motion preferences. It validates saved structure and known IDs. Storage
+denial, malformed data and failed writes produce visible warnings while permitting play.
+There is no full mid-assault save system. Sandbox results do not unlock campaign missions.
 
-1. `python3 -m http.server` then opening `/` shows the board, HUD and intro with **0 console
-   errors**.
-2. Selecting a tower (card or hotkey) and clicking a non-path tile places it and deducts its
-   cost. Path tiles and occupied tiles are rejected.
-3. **Start Wave** spawns the configured enemies. Towers fire visibly. Kills add their reward,
-   and clearing the wave adds its bonus.
-4. All 5 tower behaviours and all 5 enemy specials (armor, split, blink, boss HP and EMP) work
-   as in §3–§4.
-5. Upgrade (once) and sell (70%) work from the inspector.
-6. Base HP drops on leaks. 0 HP shows the lose screen; clearing wave 10 shows the win screen.
-   **Restart** fully resets.
-7. 1x/2x speed, mute and EN/JA toggles work. Each tooltip shows the GitHub feature line.
-8. **Adding one entry to `TOWERS`** gives a new card, hotkey, tooltip and working tower with no
-   other code changes.
-9. Balance: a reasonable mixed build can win, and spamming the cheapest tower loses by wave 8–9.
+## UX and access
 
-## 10. Live-demo moments
+- Pointer/touch placement, Tab/focusable controls, keyboard grid navigation and Enter placement.
+- Position/zone/socket announcements and selected-unit/tower inspectors.
+- Shapes, text and borders supplement colour; feature information is not hover-only.
+- Pause, speed, local audio toggle and reduced-motion control covering Canvas and CSS.
+- EN/JA strings in UI, world labels and feature/scenario content.
+- Mission and result dialogs use native modal focus handling.
+- Explicit operations list for holds, patch/rework, rejection and credential response.
+- Local causal results timeline; no telemetry or remote data submission.
 
-- **"Add a tower" (about 1 minute):** ask Copilot to add *Push Protection*. It is one
-  `TOWERS` entry (`kind: 'hitscan'`, hotkey 6), and it shows up on reload.
-- **Re-balance:** "Wave 9 is too hard". Copilot edits `hpMult` in `config.js` and runs
-  `node tools/simulate.mjs` to prove the change.
-- **Localise:** toggle 日本語, which shows that all strings are data.
+## Verification
 
-## 11. Scope cuts if time is short
+Run `node --test tools/logic.test.mjs`, then `node tools/simulate.mjs`.
+The fixed-seed strategy matrix includes layered defence, field repair without Push Protection or
+Autofix, scanner-only, gate-only, cheap-tower spam, reject-all, careless bypass and no-build.
+Reports include actual deliveries and remaining integrity. An unfinished run throws rather than
+being counted as a normal defeat.
 
-Cut in this order, keeping the core loop:
+The browser harness exercises real construction, invalid placement, feature inspection, EN/JA,
+audio/pause/speed/motion, source holds, manual/automatic patching, a full multi-route sandbox siege,
+provenance, advisory updates, retry, keyboard controls, responsive layouts and local progress/errors.
+Fast-forward calls the real simulation; it does not inflate credits/integrity or force victories.
 
-1. Audio
-2. JA strings
-3. Sprite hook
-4. Boss EMP
-5. Token Thief blink
-6. Speed toggle
-7. Fancy FX (keep simple circles and lines)
+Automated success is not a human-fun or learning-outcome claim. Observe unfamiliar players before
+claiming the campaign is intuitive or educationally effective; rebalance pacing and feedback from
+that evidence rather than adding more feature descriptions.
 
-The minimum still worth demoing:
+## Accuracy boundaries
 
-- path, 5 towers and 10 waves
-- the HUD (credits, wave, HP, Start Wave)
-- the win and lose screens
-- tooltips with the GitHub feature line
+The game models selected recognised secrets, supported code findings, known dependency advisories
+and explicit authored trust mistakes. There is no universal unknown-malware or zero-day detector.
+Autofix is not automatic incident recovery. A safe-looking scan is not proof of safety.
+Provenance is not vulnerability freedom, and OIDC does not make an authorised unsafe job safe.
+Health tests, credential response and production integrity are game abstractions.
+
+Not every defence is part of the same paid product. GitHub Code Security, Secret Protection,
+governance and Actions have distinct entitlement/configuration limits:
+[Advanced Security overview](https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security),
+[dependency review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review),
+[artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations),
+[OIDC](https://docs.github.com/en/actions/concepts/security/openid-connect),
+[environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
