@@ -18,8 +18,10 @@ python3 -m http.server 8000 --bind 127.0.0.1
 # Open http://localhost:8000/
 ```
 
-Use an HTTP server rather than `file://` for ES modules. For GitHub Pages, publish the repository
-root as a static site; all application paths are relative.
+Use an HTTP server rather than `file://` for ES modules. Pushes to `main` deploy to GitHub Pages
+via `.github/workflows/pages.yml`, which runs the logic tests and publishes only `index.html`,
+`css/`, `js/`, and `assets/` (Settings → Pages → Source: **GitHub Actions**). All application
+paths are relative.
 
 ## Play
 
